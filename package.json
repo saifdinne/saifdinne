@@ -14,7 +14,8 @@
     "build": "vite build web",
     "demo": "node server/demo.ts",
     "test": "node --test \"tests/*.test.ts\"",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "volume": "node scripts/volume.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.6",

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { importProducts, saveProduct } from '../server/catalog.ts';
+import { importProducts, listProducts, productChanges, saveProduct } from '../server/catalog.ts';
 import { receive, saveOrder, setOrderStatus } from '../server/purchases.ts';
 import { createSale } from '../server/sales.ts';
 import * as stock from '../server/stock.ts';
+import { saveRack } from '../server/stock.ts';
 import { DT, uid, world } from './helpers.ts';
 
 const code = (c: string) => (e: any) => e.code === c;
@@ -138,4 +139,37 @@ test('import is all or nothing and can be repeated', () => {
   const again = importProducts(w.admin, 'Référence;Désignation;Prix\nV1;Vis 4x40;0,200', false);
   assert.equal(again.updated, 1);
   assert.equal(w.db.get(`SELECT base_unit FROM products WHERE sku = 'V1'`)!.base_unit, 'pièce');
+});
+
+test('a device receives only the articles that changed', () => {
+  const w = world();
+  const a = w.product({ name: 'A' }), b = w.product({ name: 'B' });
+  const first = productChanges(w.admin, '');
+  assert.ok(first.full);
+  assert.equal(first.products.length, 2);
+  assert.deepEqual(productChanges(w.admin, first.tag).products, []);
+  w.stockUp(b, 5000);
+  const next = productChanges(w.admin, first.tag);
+  assert.ok(!next.full);
+  assert.deepEqual(next.products.map(p => [p.id, p.qty]), [[b, 5000]]);
+  // The answer is the same as the full list would give, units and barcodes included.
+  w.product({ id: a, name: 'A2', units: [{ name: 'boîte', factor: 10_000, price: null, proPrice: null }], barcodes: [{ code: '123' }] });
+  const last = productChanges(w.admin, next.tag);
+  assert.deepEqual(last.products, listProducts(w.admin).filter(p => p.id === a));
+  // Costs depend on the permission, and a tag from another start or a restored database is not trusted.
+  const clerk = productChanges(w.employee, last.tag);
+  assert.ok(clerk.full && !('avgCost' in clerk.products[0]!));
+  assert.ok(productChanges(w.admin, `${last.tag}000`).full);
+  assert.ok(productChanges(w.admin, 'autre.1.1').full);
+});
+
+test('renaming a rack updates the articles stored there', () => {
+  const w = world();
+  const rack = { siteId: 1, code: 'Z1', name: '', x: 0, y: 0, width: 100, depth: 50, height: 200, rotation: 0, bays: 1, levels: 1 };
+  const { id } = saveRack(w.admin, rack);
+  const p = w.product();
+  w.stockUp(p, 1000, 1000, w.db.get('SELECT id FROM locations WHERE rack_id = ?', id)!.id);
+  const { tag } = productChanges(w.admin, '');
+  saveRack(w.admin, { ...rack, id, code: 'Z2' });
+  assert.equal(productChanges(w.admin, tag).products[0]!.stock[0]!.code, 'Z2-01-N1');
 });

@@ -85,6 +85,7 @@ export function buildApp(db: Db, opts: { dist?: string; backupFile?: () => Promi
 
   /* Catalogue */
   get('/products', ctx => catalog.listProducts(ctx));
+  get('/products/changes', (ctx, r) => catalog.productChanges(ctx, String(r.query.since ?? '')));
   get('/products/:id/history', (ctx, r) => catalog.productHistory(ctx, num(r.params.id)));
   const price = amount.nullable().default(null);
   post('/products', z.object({

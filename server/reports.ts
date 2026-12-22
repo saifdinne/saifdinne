@@ -1,4 +1,4 @@
-import { can, LOCAL_DAY, need, today, type Ctx } from './db.ts';
+import { can, dayStart, LOCAL_DAY, need, today, type Ctx } from './db.ts';
 
 const HT = (t: string, v: string) => `${t} * 100.0 / (100 + ${v})`;
 const COST = (l: string, qty = `${l}.qty`) => `${qty} * 1.0 * ${l}.factor / 1000 * ${l}.unit_cost / 1000000`;
@@ -19,10 +19,10 @@ export function home(ctx: Ctx) {
     pendingCounts: one(`SELECT COUNT(*) AS v FROM counts WHERE status = 'submitted'`),
     draftOrders: one(`SELECT COUNT(*) AS v FROM purchase_orders WHERE status = 'draft'`),
     products: one('SELECT COUNT(*) AS v FROM products WHERE active = 1'),
-    mySales: one(`SELECT COUNT(*) AS v FROM sales WHERE user_id = ? AND ${LOCAL_DAY('at')} = ?`, ctx.user.id, today()),
+    mySales: one(`SELECT COUNT(*) AS v FROM sales WHERE user_id = ? AND at >= ?`, ctx.user.id, dayStart(today())),
   };
   if (!can(ctx, 'finance.view')) return base;
-  const days = db.all(`SELECT ${LOCAL_DAY('at')} AS day, SUM(total) AS total, COUNT(*) AS n FROM sales WHERE ${LOCAL_DAY('at')} >= ? GROUP BY day`, daysAgo(13));
+  const days = db.all(`SELECT ${LOCAL_DAY('at')} AS day, SUM(total) AS total, COUNT(*) AS n FROM sales WHERE at >= ? GROUP BY day`, dayStart(daysAgo(13)));
   return {
     ...base,
     days: Array.from({ length: 14 }, (_, i) => daysAgo(13 - i)).map(day => ({ day, total: days.find(d => d.day === day)?.total ?? 0, n: days.find(d => d.day === day)?.n ?? 0 })),
@@ -36,25 +36,26 @@ export function home(ctx: Ctx) {
 export function report(ctx: Ctx, from: string, to: string) {
   need(ctx, 'finance.view');
   const { db } = ctx;
-  const inRange = (c: string) => `${LOCAL_DAY(c)} BETWEEN ? AND ?`;
+  const inRange = (c: string) => `${c} >= ? AND ${c} < ?`;
+  const range = [dayStart(from), dayStart(to, 1)];
   const sold = db.get(`SELECT COUNT(DISTINCT s.id) AS n, SUM(l.total) AS ttc, SUM(${HT('l.total', 'l.vat_rate')}) AS ht, SUM(${COST('l')}) AS cost,
-    SUM(CASE WHEN l.product_id IS NULL OR l.unit_cost = 0 THEN ${HT('l.total', 'l.vat_rate')} ELSE 0 END) AS unknown FROM sale_lines l JOIN sales s ON s.id = l.sale_id WHERE ${inRange('s.at')}`, from, to)!;
+    SUM(CASE WHEN l.product_id IS NULL OR l.unit_cost = 0 THEN ${HT('l.total', 'l.vat_rate')} ELSE 0 END) AS unknown FROM sale_lines l JOIN sales s ON s.id = l.sale_id WHERE ${inRange('s.at')}`, ...range)!;
   const back = db.get(`SELECT SUM(r.total) AS ttc, SUM(${HT('r.total', 'l.vat_rate')}) AS ht, SUM(CASE WHEN r.restocked = 1 THEN ${COST('l', 'r.qty')} ELSE 0 END) AS cost
-    FROM return_lines r JOIN sale_lines l ON l.id = r.sale_line_id JOIN returns x ON x.id = r.return_id WHERE ${inRange('x.at')}`, from, to)!;
+    FROM return_lines r JOIN sale_lines l ON l.id = r.sale_line_id JOIN returns x ON x.id = r.return_id WHERE ${inRange('x.at')}`, ...range)!;
   const round = (v: unknown) => Math.round(Number(v ?? 0));
   const revenue = round(sold.ht) - round(back.ht);
   const cost = round(sold.cost) - round(back.cost);
-  const expenses = db.all(`SELECT category, SUM(amount) AS total FROM expenses WHERE ${inRange('at')} GROUP BY category ORDER BY total DESC`, from, to);
-  const losses = round(db.get(`SELECT SUM(-qty * 1.0 * unit_cost / 1000000) AS v FROM stock_movements WHERE type IN ('damaged','missing','own_use','count','found') AND ${inRange('at')}`, from, to)!.v);
+  const expenses = db.all(`SELECT category, SUM(amount) AS total FROM expenses WHERE ${inRange('at')} GROUP BY category ORDER BY total DESC`, ...range);
+  const losses = round(db.get(`SELECT SUM(-qty * 1.0 * unit_cost / 1000000) AS v FROM stock_movements WHERE type IN ('damaged','missing','own_use','count','found') AND ${inRange('at')}`, ...range)!.v);
   return {
     sales: sold.n, revenueTtc: round(sold.ttc) - round(back.ttc), revenue, cost, margin: revenue - cost, returns: round(back.ttc), unknownCost: round(sold.unknown), expenses, losses,
-    payments: db.all(`SELECT method, SUM(amount) AS total, COUNT(*) AS n FROM payments WHERE direction = 'in' AND status <> 'bounced' AND ${inRange('at')} GROUP BY method ORDER BY total DESC`, from, to),
-    creditGiven: round(db.get(`SELECT SUM(credit) AS v FROM sales WHERE ${inRange('at')}`, from, to)!.v),
-    days: db.all(`SELECT ${LOCAL_DAY('at')} AS day, SUM(total) AS total, COUNT(*) AS n FROM sales WHERE ${inRange('at')} GROUP BY day ORDER BY day`, from, to),
+    payments: db.all(`SELECT method, SUM(amount) AS total, COUNT(*) AS n FROM payments WHERE direction = 'in' AND status <> 'bounced' AND ${inRange('at')} GROUP BY method ORDER BY total DESC`, ...range),
+    creditGiven: round(db.get(`SELECT SUM(credit) AS v FROM sales WHERE ${inRange('at')}`, ...range)!.v),
+    days: db.all(`SELECT ${LOCAL_DAY('at')} AS day, SUM(total) AS total, COUNT(*) AS n FROM sales WHERE ${inRange('at')} GROUP BY day ORDER BY day`, ...range),
     top: db.all(`SELECT l.product_id AS id, l.label AS name, SUM(l.total) AS total, SUM(${HT('l.total', 'l.vat_rate')} - ${COST('l')}) AS margin, SUM(l.qty * 1.0 * l.factor / 1000) AS qty, p.base_unit
-      FROM sale_lines l JOIN sales s ON s.id = l.sale_id LEFT JOIN products p ON p.id = l.product_id WHERE ${inRange('s.at')} GROUP BY COALESCE(l.product_id, l.label) ORDER BY total DESC LIMIT 15`, from, to)
+      FROM sale_lines l JOIN sales s ON s.id = l.sale_id LEFT JOIN products p ON p.id = l.product_id WHERE ${inRange('s.at')} GROUP BY COALESCE(l.product_id, l.label) ORDER BY total DESC LIMIT 15`, ...range)
       .map(t => ({ ...t, margin: round(t.margin), qty: round(t.qty) })),
-    missed: db.all(`SELECT label, COUNT(*) AS n FROM missed_sales WHERE ${inRange('at')} GROUP BY label ORDER BY n DESC LIMIT 15`, from, to),
+    missed: db.all(`SELECT label, COUNT(*) AS n FROM missed_sales WHERE ${inRange('at')} GROUP BY label ORDER BY n DESC LIMIT 15`, ...range),
     stockValue: round(db.get('SELECT SUM(s.qty * 1.0 * p.avg_cost / 1000000) AS v FROM stock s JOIN products p ON p.id = s.product_id WHERE s.qty > 0')!.v),
     dead: db.all(`SELECT p.id, p.name, p.base_unit, SUM(s.qty) AS qty, SUM(s.qty * 1.0 * p.avg_cost / 1000000) AS value,
         (SELECT MAX(m.at) FROM stock_movements m WHERE m.product_id = p.id AND m.type = 'sale') AS last_sale

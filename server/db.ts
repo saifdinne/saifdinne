@@ -64,6 +64,8 @@ export const clock = { now: () => Date.now() };
 export const now = () => new Date(clock.now()).toISOString();
 /** Tunisia is UTC+1 all year. Use this to group timestamps by local day. */
 export const LOCAL_DAY = (col: string) => `date(${col}, '+1 hour')`;
+/** The instant a local day starts. Comparing `at` with it, instead of LOCAL_DAY(at), lets SQLite use the index. */
+export const dayStart = (day: string, plusDays = 0) => new Date(Date.parse(day) - 3600_000 + plusDays * 864e5).toISOString();
 export const today = () => new Date(clock.now() + 3600_000).toISOString().slice(0, 10);
 
 export interface Ctx { db: Db; user: { id: number; name: string; permissions: Set<string> } }
