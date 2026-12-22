@@ -7,7 +7,7 @@ Short records of choices that would be costly to change.
 The shop must sell during internet cuts. A server on the local network does that without any synchronisation between a cloud and the shop, which is the hardest part to get right. SQLite needs no administration, and a backup is one file.
 
 *Cost:* the main PC is a single point of failure, so backups outside it matter. No access from home for now.
-*Revisit when:* a second shop, or remote access, becomes a real need. PostgreSQL on a hosted server would then be the likely move.
+*Revisit when:* a second shop, or remote access, becomes a real need. [Decision 10](#10-how-rackwell-grows) compares the options.
 
 ## 2. Whole numbers only
 
@@ -40,3 +40,51 @@ Roles are lists of permissions that the administrator edits. The server checks e
 ## 9. Rules before AI
 
 Reordering uses minimum and maximum stock. Search uses synonyms and tolerates one typing mistake per word. Forecasting needs about a year of real sales first.
+
+## 10. How Rackwell grows
+
+**Status:** proposed by Claude on 2026-12-22, to be confirmed by saif.
+
+**Context.** One shop and one warehouse today; other shops or a subscription service perhaps later. The shop has to sell during internet cuts. One person maintains the software. The real number of articles and sales is not known yet, so the figures below use invented volumes.
+
+| | A. One PC per shop, SQLite (current) | B. Hosted server, PostgreSQL | C. Several services in the cloud |
+|---|---|---|---|
+| Internet cut | The whole shop works | Only counters already open, without fresh stock | Same as B |
+| Monthly cost | None beyond the PC and its backup disk | A server and a managed database | Highest |
+| Work to run it | Install, back up, update | Also certificates, monitoring, security updates | A team |
+| Access from outside | No | Yes | Yes |
+| Several shops, shared stock | No | Yes | Yes |
+| Main risk | The PC breaks | The connection breaks | Complexity |
+
+**Decision.** Keep A for this shop, and put the effort into its real risks: a broken PC, a failed update and a slow screen. C is ruled out: nothing here needs it.
+
+**What was measured.** `npm run volume` fills a database with 10,000 articles and 200 sales a day. With five years of it (365,000 sales, about 400 MB), on the development machine:
+
+| Request | Before | After |
+|---|---|---|
+| Record a sale | 1.3 ms | 1.8 ms |
+| Download after each sale, per device | 4.5 MB | 2 KB |
+| Home page | 263 ms | 10 ms |
+| Monthly report | 2,146 ms | 65 ms |
+| Reorder list | 1,157 ms | 71 ms |
+
+A shop PC will be slower, but there is wide room. Volume is not a reason to leave SQLite.
+
+**Consequences.** Updates reach each shop as a package, not by themselves. Losing the PC loses at most the last hour, if a second copy is on another disk; without one, it loses everything.
+
+**When to move.**
+- *Access from home:* put a private network such as a VPN in front of A first. No change to Rackwell.
+- *A few other businesses:* one instance and one database file for each, on their PC or on one server behind HTTPS. Decision 7 already allows it.
+- *One business with several shops sharing stock in real time:* move to B. All the SQL is in `server/`, but it uses SQLite functions and synchronous calls, so this is a real project, and the shop then depends on its connection. Do not start it before a second shop exists.
+
+## 11. Updates are packages that undo themselves
+
+A shop has nobody to repair a failed update on a Saturday morning. The Windows package contains Node.js and every library, so installing needs no internet. The installer keeps the old version and its data, starts the new one, asks it for its version, and goes back if there is no answer. Each change to the installer is tested on a real Windows machine in CI, including with a version broken on purpose.
+
+*Not chosen:* Docker, because Docker Desktop is one more thing to maintain on a shop PC; automatic updates, because the owner should choose the moment.
+
+## 12. uv prepares the environment, Node.js runs the program
+
+uv manages Python programs, and Rackwell is not one. It can still install Node.js, through the `nodejs-wheel` package on PyPI, at a version fixed in `uv.lock`. So one command gives every computer the same Node.js, which removes the most common installation problem. The libraries still come from npm and `package-lock.json`.
+
+*Cost:* `nodejs-wheel` is maintained by its own author, not by the Node.js project, so it is only used to run from the source. The shop package contains the official Node.js, and npm keeps working without uv.

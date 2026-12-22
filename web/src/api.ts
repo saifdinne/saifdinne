@@ -31,7 +31,7 @@ async function request(method: string, path: string, body?: unknown) {
   setOnline(true);
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    if (res.status === 401 && data?.code === 'login') window.dispatchEvent(new Event('rackwell:login'));
+    if (res.status === 401 && data?.code === 'login') { catalog = undefined; window.dispatchEvent(new Event('rackwell:login')); }
     throw new ApiError(data?.code ?? 'server', data?.message ?? "Une erreur s'est produite.");
   }
   return data;
@@ -73,7 +73,45 @@ export function useApi<T = Row>(path: string | null, keep = false) {
   const current = state.path === path;
   return { data: current ? state.data : undefined, error: current ? state.error : undefined, reload };
 }
-export const useProducts = () => useApi<Product[]>('/products', true);
+
+/* ---- Articles: one shared copy, updated with what changed ---- */
+interface Catalog { tag: string; products: Product[] }
+let catalog: Catalog | undefined, catalogError: string | undefined;
+let loading: Promise<void> | null = null, again = false, saving: ReturnType<typeof setTimeout> | undefined;
+
+async function loadProducts() {
+  try {
+    const r: Catalog & { full: boolean } = await request('GET', `/products/changes?since=${encodeURIComponent(catalog?.tag ?? '')}`);
+    if (r.full || !catalog) catalog = r;
+    else if (r.products.length) {
+      const all = new Map(catalog.products.map(p => [p.id, p]));
+      const reorder = r.products.some(p => all.get(p.id)?.name !== p.name);
+      for (const p of r.products) all.set(p.id, p);
+      const products = [...all.values()];
+      catalog = { tag: r.tag, products: reorder ? products.sort((a, b) => a.name.localeCompare(b.name, 'fr')) : products };
+    }
+    catalogError = undefined;
+    // The copy for outages is large, so a busy till does not write it after each sale.
+    saving ??= setTimeout(() => { saving = undefined; set('/products', catalog!.products).catch(() => {}); }, r.full ? 0 : 5000);
+  } catch (e) {
+    const saved = !catalog && isOffline(e) ? await get<Product[]>('/products').catch(() => undefined) : undefined;
+    if (saved) catalog = { tag: '', products: saved };
+    catalogError = catalog ? undefined : (e as Error).message;
+  }
+  emit();
+}
+/** Several screens ask at once: they share a request, and a change made meanwhile triggers one more. */
+function syncProducts() {
+  if (loading) { again = true; return; }
+  loading = loadProducts().finally(() => { loading = null; if (again) { again = false; syncProducts(); } });
+}
+export function useProducts() {
+  const v = useVersion();
+  useEffect(syncProducts, [v]);
+  const data = useSyncExternalStore(subscribe, () => catalog?.products);
+  const error = useSyncExternalStore(subscribe, () => catalogError);
+  return { data, error };
+}
 export const useCustomers = () => useApi<Customer[]>('/customers', true);
 
 /* ---- Sales waiting for the server ---- */

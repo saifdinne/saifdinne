@@ -1,5 +1,5 @@
 import { lineTotal, toBase, withoutVat } from '../shared/units.ts';
-import { audit, can, fail, need, nextNumber, now, once, settings, type Ctx, type Row } from './db.ts';
+import { audit, can, dayStart, fail, need, nextNumber, now, once, settings, type Ctx, type Row } from './db.ts';
 import { addPayment, cashIn, cashOut, customerBalance, type Method } from './money.ts';
 import { ledger, unitOf } from './purchases.ts';
 import { allocate, move } from './stock.ts';
@@ -94,8 +94,8 @@ export function listSales(ctx: Ctx, from: string, to: string, q: string) {
   return ctx.db.all(`SELECT s.id, s.number, s.at, s.doc_type, s.total, s.credit, s.project, s.offline, u.name AS user, c.name AS customer,
     COALESCE((SELECT SUM(total) FROM returns WHERE sale_id = s.id), 0) AS returned
     FROM sales s JOIN users u ON u.id = s.user_id LEFT JOIN customers c ON c.id = s.customer_id
-    WHERE date(s.at, '+1 hour') BETWEEN ? AND ? AND (? OR s.user_id = ?) AND (? = '' OR s.number LIKE ? OR c.name LIKE ? OR s.project LIKE ?) ORDER BY s.at DESC LIMIT 500`,
-    from, to, all ? 1 : 0, ctx.user.id, q, `%${q}%`, `%${q}%`, `%${q}%`);
+    WHERE s.at >= ? AND s.at < ? AND (? OR s.user_id = ?) AND (? = '' OR s.number LIKE ? OR c.name LIKE ? OR s.project LIKE ?) ORDER BY s.at DESC LIMIT 500`,
+    dayStart(from), dayStart(to, 1), all ? 1 : 0, ctx.user.id, q, `%${q}%`, `%${q}%`, `%${q}%`);
 }
 
 export function createReturn(ctx: Ctx, input: { id: string; saleId: string; refund: 'cash' | 'credit'; lines: { saleLineId: number; qty: number; restock: boolean }[] }) {

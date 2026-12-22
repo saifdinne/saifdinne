@@ -14,10 +14,10 @@ export function Admin() {
   if (!can('admin')) return <Page title="Réglages"><Loading error="Réservé à l'administrateur." /></Page>;
   if (!data) return <Page title="Réglages"><Loading error={error} /></Page>;
   return <Page title="Réglages"><Tabs value={tab} onChange={v => setParams({ onglet: v })} items={[['magasin', 'Magasin'], ['equipe', 'Équipe et rôles'], ['journal', 'Journal']]} />
-    {tab === 'magasin' && <Shop />}{tab === 'equipe' && <Team data={data} />}{tab === 'journal' && <Journal />}</Page>;
+    {tab === 'magasin' && <Shop data={data} />}{tab === 'equipe' && <Team data={data} />}{tab === 'journal' && <Journal />}</Page>;
 }
 
-function Shop() {
+function Shop({ data }: { data: Row }) {
   const { settings, reloadMe, toast } = useSession();
   const [f, setF] = useState(settings);
   const { run, busy } = useAction();
@@ -30,7 +30,9 @@ function Shop() {
       <Field label="TVA par défaut (%)" hint="À confirmer avec votre comptable"><input className="num" type="number" min={0} max={100} value={f.vatRate} onChange={e => setF({ ...f, vatRate: Number(e.target.value) })} /></Field>
       <Field label="Timbre fiscal par facture" hint="À confirmer avec votre comptable"><Num money value={f.stampDuty} onChange={v => setF({ ...f, stampDuty: v ?? 0 })} /></Field></div></section>
   </div><div className="actions" style={{ margin: '18px 0' }}><button className="primary" disabled={busy}>Enregistrer les réglages</button></div></form>
-    <section className="sheet"><header><h2>Sauvegarde</h2><a className="button" href="/api/backup" download>Télécharger une sauvegarde</a></header><div className="body">Une copie est faite chaque jour sur le poste principal et gardée 30 jours. Téléchargez-en une chaque semaine sur une clé USB ou un autre ordinateur : si le poste tombe en panne, ses copies sont perdues avec lui.</div></section></>;
+    <section className="sheet"><header><h2>Sauvegarde</h2><a className="button" href="/api/backup" download>Télécharger une sauvegarde</a></header><div className="body">{data.backup?.at && <p>Dernière copie vérifiée : {dateTime(data.backup.at)}.</p>}{data.backup?.problems.map((p: string) => <p key={p} className="bad">{p}</p>)}
+      {data.backup?.second ? "Une copie est faite chaque heure, sur le poste principal et sur le deuxième disque. Un fichier par jour est gardé 30 jours." : "Une copie est faite chaque heure sur le poste principal ; un fichier par jour est gardé 30 jours. Téléchargez-en une chaque semaine sur une clé USB ou un autre ordinateur : si le poste tombe en panne, ses copies sont perdues avec lui."}</div></section>
+    <p className="sub">Rackwell {data.version}</p></>;
 }
 
 function Team({ data }: { data: Row }) {

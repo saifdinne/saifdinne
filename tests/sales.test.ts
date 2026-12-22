@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { saveProduct } from '../server/catalog.ts';
 import * as money from '../server/money.ts';
 import { report } from '../server/reports.ts';
-import { today } from '../server/db.ts';
-import { createReturn, createSale, saleDetail } from '../server/sales.ts';
+import { clock, today } from '../server/db.ts';
+import { createReturn, createSale, listSales, saleDetail } from '../server/sales.ts';
 import { DT, uid, world } from './helpers.ts';
 
 const code = (c: string) => (e: any) => e.code === c;
@@ -143,4 +143,20 @@ test('the margin uses amounts before VAT and the cost at the time of sale', () =
   assert.equal(r.revenue, 10_000);
   assert.equal(r.margin, 5_000);
   assert.throws(() => report(w.employee, today(), today()), code('forbidden'));
+});
+
+test('reports and lists use the Tunisian day, one hour ahead of UTC', () => {
+  const w = world();
+  const p = w.product();
+  const real = clock.now;
+  try {
+    for (const at of ['2026-03-09T22:59:59Z', '2026-03-09T23:00:00Z', '2026-03-10T22:59:59Z', '2026-03-10T23:00:00Z']) {
+      clock.now = () => Date.parse(at);
+      createSale(w.admin, w.sale(p, 1000, 2 * DT));
+    }
+  } finally { clock.now = real; }
+  assert.equal(listSales(w.admin, '2026-03-10', '2026-03-10', '').length, 2);
+  const r = report(w.admin, '2026-03-10', '2026-03-10');
+  assert.equal(r.sales, 2);
+  assert.deepEqual(r.days.map(d => [d.day, d.n]), [['2026-03-10', 2]]);
 });

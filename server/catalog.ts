@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { normalize, parseMilli } from '../shared/units.ts';
 import { audit, can, fail, need, now, settings, type Ctx, type Row } from './db.ts';
 import { move } from './stock.ts';
@@ -9,13 +10,16 @@ export interface ProductInput {
   active: boolean; units: UnitInput[]; barcodes: { code: string; unitId?: number | null; unitName?: string | null }[];
 }
 
-export function listProducts(ctx: Ctx) {
+export function listProducts(ctx: Ctx, ids?: number[]) {
   const { db } = ctx;
-  const units = Map.groupBy(db.all('SELECT * FROM product_units WHERE active = 1 ORDER BY factor'), u => u.product_id);
-  const codes = Map.groupBy(db.all('SELECT * FROM barcodes'), b => b.product_id);
+  // One query per table whatever the number of articles; json_each turns the list of ids into rows.
+  const only = (col: string) => (ids ? `AND ${col} IN (SELECT value FROM json_each(?))` : '');
+  const args = ids ? [JSON.stringify(ids)] : [];
+  const units = Map.groupBy(db.all(`SELECT * FROM product_units WHERE active = 1 ${only('product_id')} ORDER BY factor`, ...args), u => u.product_id);
+  const codes = Map.groupBy(db.all(`SELECT * FROM barcodes WHERE 1 ${only('product_id')}`, ...args), b => b.product_id);
   const stock = Map.groupBy(db.all(`SELECT s.product_id, s.qty, s.location_id, l.code, l.site_id FROM stock s JOIN locations l ON l.id = s.location_id
-    WHERE s.qty <> 0 ORDER BY s.qty DESC`), s => s.product_id);
-  return db.all(`SELECT p.*, c.name AS category FROM products p LEFT JOIN categories c ON c.id = p.category_id ORDER BY p.name COLLATE NOCASE`).map(p => ({
+    WHERE s.qty <> 0 ${only('s.product_id')} ORDER BY s.qty DESC`, ...args), s => s.product_id);
+  return db.all(`SELECT p.*, c.name AS category FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE 1 ${only('p.id')} ORDER BY p.name COLLATE NOCASE`, ...args).map(p => ({
     id: p.id, sku: p.sku, name: p.name, category: p.category ?? '', brand: p.brand, specs: p.specs, synonyms: p.synonyms, search: p.search,
     baseUnit: p.base_unit, price: p.price, proPrice: p.pro_price, vatRate: p.vat_rate, minStock: p.min_stock, maxStock: p.max_stock,
     defaultLocationId: p.default_location_id, active: !!p.active, ...(can(ctx, 'costs.view') ? { avgCost: p.avg_cost } : {}),
@@ -26,6 +30,21 @@ export function listProducts(ctx: Ctx) {
   }));
 }
 export type Product = ReturnType<typeof listProducts>[number];
+
+/** Changes at each start, so a device never mixes its copy with a database that was restored. */
+const EPOCH = randomUUID().slice(0, 8);
+/**
+ * The articles changed since the `tag` of the previous answer, or all of them when the tag is not usable.
+ * A shop with 10,000 articles would otherwise resend several megabytes to each device after each sale.
+ */
+export function productChanges(ctx: Ctx, tag: string) {
+  const prefix = `${EPOCH}.${can(ctx, 'costs.view') ? 1 : 0}.`;
+  const rev = ctx.db.get<{ v: number }>('SELECT COALESCE(MAX(rev), 0) AS v FROM product_changes')!.v;
+  const since = tag.startsWith(prefix) ? Number(tag.slice(prefix.length)) : NaN;
+  const full = !(since <= rev);
+  const ids = full ? undefined : ctx.db.all('SELECT product_id FROM product_changes WHERE rev > ?', since).map(r => r.product_id as number);
+  return { tag: prefix + rev, full, products: ids?.length === 0 ? [] : listProducts(ctx, ids) };
+}
 
 function categoryId(ctx: Ctx, name: string) {
   if (!name.trim()) return null;

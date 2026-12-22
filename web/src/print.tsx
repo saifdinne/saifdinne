@@ -1,7 +1,7 @@
 import JsBarcode from 'jsbarcode';
 import { useEffect, useRef } from 'react';
 import type { Row, Settings } from './api.ts';
-import { date, dateTime, dt, METHODS, qt, qu } from './ui.tsx';
+import { date, dateTime, dt, METHODS, qu } from './ui.tsx';
 
 function Shop({ shop }: { shop: Settings }) {
   return <><div className="big">{shop.shopName}</div>{shop.address && <div>{shop.address}</div>}{shop.phone && <div>Tél. {shop.phone}</div>}{shop.taxId && <div>MF : {shop.taxId}</div>}</>;

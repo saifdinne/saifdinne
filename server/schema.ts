@@ -177,4 +177,41 @@ CREATE TABLE missed_sales (id INTEGER PRIMARY KEY, at TEXT NOT NULL, label TEXT 
 
 INSERT INTO sites VALUES (1, 'Magasin', 'shop', 1200, 800), (2, 'Dépôt', 'warehouse', 2000, 1200);
 INSERT INTO locations (id, site_id, code) VALUES (1, 1, 'MAGASIN'), (2, 2, 'DEPOT');
+`, `
+/* Indexes for a history of several years, chosen from scripts/volume.ts. */
+CREATE INDEX movements_type ON stock_movements(product_id, type, at);
+CREATE INDEX movements_losses ON stock_movements(at) WHERE type IN ('damaged','missing','own_use','count','found');
+CREATE INDEX audit_review ON audit_log(id) WHERE review = 1;
+CREATE INDEX sales_customer ON sales(customer_id, at);
+CREATE INDEX payments_sale ON payments(sale_id);
+CREATE INDEX payments_pending ON payments(due_date) WHERE status = 'pending';
+CREATE INDEX returns_sale ON returns(sale_id);
+CREATE INDEX return_lines_sale_line ON return_lines(sale_line_id);
+CREATE INDEX receipt_lines_product ON receipt_lines(product_id);
+CREATE INDEX order_lines_product ON purchase_order_lines(product_id);
+
+/* The last change of each article, so that a device only downloads what changed. Saving units or barcodes always updates the article too. */
+CREATE TABLE product_changes (product_id INTEGER PRIMARY KEY REFERENCES products(id), rev INTEGER NOT NULL) STRICT;
+CREATE INDEX product_changes_rev ON product_changes(rev);
+INSERT INTO product_changes SELECT id, id FROM products;
+CREATE TRIGGER products_added AFTER INSERT ON products BEGIN
+  INSERT INTO product_changes VALUES (NEW.id, (SELECT COALESCE(MAX(rev), 0) + 1 FROM product_changes))
+    ON CONFLICT (product_id) DO UPDATE SET rev = excluded.rev;
+END;
+CREATE TRIGGER products_changed AFTER UPDATE ON products BEGIN
+  INSERT INTO product_changes VALUES (NEW.id, (SELECT COALESCE(MAX(rev), 0) + 1 FROM product_changes))
+    ON CONFLICT (product_id) DO UPDATE SET rev = excluded.rev;
+END;
+CREATE TRIGGER stock_added AFTER INSERT ON stock BEGIN
+  INSERT INTO product_changes VALUES (NEW.product_id, (SELECT COALESCE(MAX(rev), 0) + 1 FROM product_changes))
+    ON CONFLICT (product_id) DO UPDATE SET rev = excluded.rev;
+END;
+CREATE TRIGGER stock_changed AFTER UPDATE ON stock BEGIN
+  INSERT INTO product_changes VALUES (NEW.product_id, (SELECT COALESCE(MAX(rev), 0) + 1 FROM product_changes))
+    ON CONFLICT (product_id) DO UPDATE SET rev = excluded.rev;
+END;
+CREATE TRIGGER locations_renamed AFTER UPDATE OF code ON locations WHEN OLD.code <> NEW.code BEGIN
+  INSERT INTO product_changes SELECT s.product_id, (SELECT COALESCE(MAX(rev), 0) + 1 FROM product_changes) FROM stock s WHERE s.location_id = NEW.id
+    ON CONFLICT (product_id) DO UPDATE SET rev = excluded.rev;
+END;
 `];

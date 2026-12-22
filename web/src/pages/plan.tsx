@@ -2,7 +2,7 @@ import { lazy, Suspense, useMemo, useRef, useState, type PointerEvent } from 're
 import { Link, useSearchParams } from 'react-router-dom';
 import { post, useApi, useProducts, type Product, type Row } from '../api.ts';
 import { LocationTags } from '../print.tsx';
-import { Empty, Field, FormModal, Loading, Loc, Page, ProductPicker, qt, qu, Tabs, useSession } from '../ui.tsx';
+import { Empty, Field, FormModal, Loading, Loc, Page, ProductPicker, qu, Tabs, useSession } from '../ui.tsx';
 
 const View3d = lazy(() => import('../view3d.tsx'));
 

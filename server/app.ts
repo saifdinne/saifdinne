@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import cookie from '@fastify/cookie';
 import statics from '@fastify/static';
@@ -7,8 +7,9 @@ import { z } from 'zod';
 import { ALL_PERMISSIONS, PERMISSIONS, type Permission } from '../shared/permissions.ts';
 import { formatQty } from '../shared/units.ts';
 import * as auth from './auth.ts';
+import type { Backups } from './backup.ts';
 import * as catalog from './catalog.ts';
-import { AppError, audit, need, settings, today, type Ctx, type Db } from './db.ts';
+import { AppError, audit, need, now, settings, today, type Ctx, type Db } from './db.ts';
 import * as money from './money.ts';
 import * as purchases from './purchases.ts';
 import * as reports from './reports.ts';
@@ -16,6 +17,7 @@ import * as sales from './sales.ts';
 import * as stock from './stock.ts';
 
 z.config(z.locales.fr());
+const VERSION: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const COOKIE = 'rackwell';
 const id = z.number().int().positive();
 const opId = z.string().min(8).max(64);
@@ -30,15 +32,15 @@ const username = z.string().trim().regex(/^[\w.-]{3,40}$/, "L'identifiant doit a
 const password = z.string().min(8, 'Le mot de passe doit avoir au moins 8 caractères.').max(200);
 const day = z.iso.date();
 
-export function buildApp(db: Db, opts: { dist?: string; backupFile?: () => Promise<string> } = {}) {
-  const app = Fastify({ bodyLimit: 8 * 1024 * 1024 });
+export function buildApp(db: Db, opts: { dist?: string; backups?: Backups } = {}) {
+  const app = Fastify({ bodyLimit: 8 * 1024 * 1024, forceCloseConnections: true });
   app.register(cookie);
 
-  app.setErrorHandler((err: any, _req, reply) => {
+  app.setErrorHandler((err: any, req, reply) => {
     if (err instanceof AppError) return reply.code(err.status).send({ code: err.code, message: err.message });
     if (err instanceof z.ZodError) return reply.code(400).send({ code: 'invalid', message: err.issues[0]?.message ?? 'Vérifiez les champs saisis.', fields: err.issues.map(i => i.path.join('.')) });
     if (err.statusCode && err.statusCode < 500) return reply.code(err.statusCode).send({ code: 'invalid', message: 'Demande invalide.' });
-    console.error(err);
+    console.error(now(), req.method, req.url, err);
     return reply.code(500).send({ code: 'server', message: "Une erreur s'est produite. Rien n'a été enregistré." });
   });
   app.addHook('onSend', async (_req, reply) => {
@@ -62,7 +64,8 @@ export function buildApp(db: Db, opts: { dist?: string; backupFile?: () => Promi
   const num = (v: string) => id.parse(Number(v));
 
   /* Session */
-  app.get('/api/health', async () => ({ ok: true }));
+  /** Fails when the database cannot be read, so the installer and any monitor see a real answer. */
+  app.get('/api/health', async () => { db.get('SELECT COUNT(*) FROM settings'); return { ok: true, version: VERSION }; });
   app.get('/api/me', async req => {
     const user = auth.userFromToken(db, req.cookies[COOKIE]);
     return { setup: auth.needsSetup(db), user: user && { id: user.id, name: user.name, permissions: [...user.permissions] }, settings: user ? settings(db) : null };
@@ -85,6 +88,7 @@ export function buildApp(db: Db, opts: { dist?: string; backupFile?: () => Promi
 
   /* Catalogue */
   get('/products', ctx => catalog.listProducts(ctx));
+  get('/products/changes', (ctx, r) => catalog.productChanges(ctx, String(r.query.since ?? '')));
   get('/products/:id/history', (ctx, r) => catalog.productHistory(ctx, num(r.params.id)));
   const price = amount.nullable().default(null);
   post('/products', z.object({
@@ -152,7 +156,7 @@ export function buildApp(db: Db, opts: { dist?: string; backupFile?: () => Promi
   post('/expenses', z.object({ id: opId, category: name, amount: paid, note: text, fromTill: z.boolean() }), (ctx, b) => money.addExpense(ctx, b));
   get('/payments/pending', ctx => money.pendingPayments(ctx));
   post('/payments/:id/settle', z.object({ ok: z.boolean() }), (ctx, b, p) => money.settlePayment(ctx, num(p.id), b.ok));
-  get('/home', ctx => reports.home(ctx));
+  get('/home', ctx => ({ ...reports.home(ctx), backupProblems: ctx.user.permissions.has('admin') ? opts.backups?.status.problems ?? [] : [] }));
   get('/reports', (ctx, r) => reports.report(ctx, day.parse(r.query.from), day.parse(r.query.to)));
 
   /* Administration */
@@ -161,7 +165,7 @@ export function buildApp(db: Db, opts: { dist?: string; backupFile?: () => Promi
     return {
       users: db.all('SELECT u.id, u.name, u.username, u.active, u.role_id AS roleId, r.name AS role FROM users u JOIN roles r ON r.id = u.role_id ORDER BY u.name'),
       roles: db.all('SELECT * FROM roles ORDER BY id').map(r => ({ ...r, permissions: JSON.parse(r.permissions) })),
-      permissions: PERMISSIONS,
+      permissions: PERMISSIONS, version: VERSION, backup: opts.backups?.status ?? null,
     };
   });
   get('/audit', (ctx, r) => {
@@ -192,18 +196,18 @@ export function buildApp(db: Db, opts: { dist?: string; backupFile?: () => Promi
   app.get('/api/backup', async (req, reply) => {
     const ctx = ctxOf(req);
     need(ctx, 'admin');
-    if (!opts.backupFile) throw new AppError(404, 'not_found', 'Sauvegarde indisponible.');
-    const file = await opts.backupFile();
+    if (!opts.backups) throw new AppError(404, 'not_found', 'Sauvegarde indisponible.');
+    const file = await opts.backups.run();
     audit(ctx, 'download', 'backup', null);
-    const { createReadStream } = await import('node:fs');
     return reply.header('Content-Type', 'application/octet-stream').header('Content-Disposition', `attachment; filename="rackwell-${today()}.db"`).send(createReadStream(file));
   });
 
   const dist = opts.dist ?? resolve(import.meta.dirname, '../dist');
   if (existsSync(join(dist, 'index.html'))) {
-    app.register(statics, { root: dist });
+    // Built files have their content in their name and never change; everything else is checked at each visit.
+    app.register(statics, { root: dist, cacheControl: false, setHeaders: (res, path) => { res.header('Cache-Control', /[\\/]assets[\\/]/.test(path) ? 'public, max-age=31536000, immutable' : 'no-cache'); } });
     app.setNotFoundHandler((req, reply) =>
-      req.url.startsWith('/api/') || req.method !== 'GET' ? reply.code(404).send({ code: 'not_found', message: 'Introuvable.' }) : reply.sendFile('index.html'));
+      /^\/(api|assets)\//.test(req.url) || req.method !== 'GET' ? reply.code(404).send({ code: 'not_found', message: 'Introuvable.' }) : reply.sendFile('index.html'));
   }
   return app;
 }

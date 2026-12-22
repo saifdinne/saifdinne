@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { post, useApi, type Row } from '../api.ts';
-import { Badge, date, DayBars, dt, Empty, Loading, METHODS, Page, qt, qu, Tabs, today, useAction, useSession } from '../ui.tsx';
+import { Badge, date, DayBars, dt, Empty, Loading, METHODS, Page, qu, Tabs, today, useAction, useSession } from '../ui.tsx';
 import { ExpenseForm } from './cash.tsx';
 
 const monthStart = () => today().slice(0, 8) + '01';
