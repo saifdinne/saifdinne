@@ -2,8 +2,9 @@ import { Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { post, useApi, useProducts, type Product, type Row } from '../api.ts';
-import { ProductTags } from '../print.tsx';
-import { searchProducts } from '../search.ts';
+import { ProductTags, tagCode } from '../print.tsx';
+import { codeOwners, searchProducts, sharedCode, withSharedCodes } from '../search.ts';
+import { listPrice } from '../price.ts';
 import { Badge, date, dateTime, dt, Empty, Field, FormModal, Loading, Loc, LocationPicker, Num, Page, qt, qu, useAction, useSession } from '../ui.tsx';
 
 export function Products() {
@@ -22,13 +23,14 @@ export function Products() {
     if (cat) l = l.filter(p => p.category === cat);
     if (filter === 'prix') l = l.filter(p => !p.price);
     if (filter === 'bas') l = l.filter(p => p.qty < p.minStock);
+    if (filter === 'codes') { const shared = withSharedCodes(data ?? []); l = l.filter(p => shared.has(p.id)); }
     if (filter === 'place') l = l.filter(p => !p.stock.length);
     return l;
   }, [data, q, cat, filter]);
   return <Page title="Articles" actions={<>{can('admin') && <><a className="button" href="/api/export/products.csv" download>Exporter</a><Link className="button" to="/articles/import">Importer</Link></>}{can('products.write') && <Link className="button primary" to="/articles/nouveau">Nouvel article</Link>}</>}>
     <div className="toolbar"><input type="search" aria-label="Chercher un article" placeholder="Nom, taille, marque, référence ou code-barres" value={q} autoFocus onChange={e => { setQ(e.target.value); setLimit(100); }} />
       <select aria-label="Catégorie" value={cat} onChange={e => setCat(e.target.value)}><option value="">Toutes les catégories</option>{cats.map(c => <option key={c}>{c}</option>)}</select>
-      <select aria-label="Filtre" value={filter} onChange={e => setFilter(e.target.value)}><option value="">Tous les articles</option><option value="bas">Stock bas</option><option value="prix">Prix à définir</option><option value="place">Sans stock</option><option value="inactifs">Inactifs</option></select></div>
+      <select aria-label="Filtre" value={filter} onChange={e => setFilter(e.target.value)}><option value="">Tous les articles</option><option value="bas">Stock bas</option><option value="prix">Prix à définir</option><option value="place">Sans stock</option><option value="codes">Codes en double</option><option value="inactifs">Inactifs</option></select></div>
     {!data ? <Loading error={error} /> : <div className="sheet scroll">{list.length ? <table><thead><tr><th>Article</th><th>Emplacement</th><th className="r">Stock</th><th className="r">Prix TTC</th></tr></thead>
       <tbody>{list.slice(0, limit).map(p => <tr key={p.id} className="click" onClick={() => navigate(`/articles/${p.id}`)}><td><Link to={`/articles/${p.id}`} onClick={e => e.stopPropagation()}>{p.name}</Link><span className="sub">{[p.sku, p.brand, p.category].filter(Boolean).join(' · ')}</span></td><td>{p.stock.slice(0, 3).map(s => <span key={s.locationId}><Loc code={s.code} /> </span>)}</td><td className={`r ${p.qty < p.minStock || p.qty < 0 ? 'bad' : ''}`}>{qu(p.qty, p.baseUnit)}</td><td className="r">{p.price ? dt(p.price) : <Badge tone="warn">À définir</Badge>}</td></tr>)}</tbody></table>
       : <Empty title={data.length ? 'Aucun article ne correspond' : 'Votre catalogue est vide'}>{data.length ? 'Changez la recherche ou les filtres.' : 'Commencez par les articles que vous vendez le plus.'}</Empty>}
@@ -103,12 +105,17 @@ export function ProductPage() {
       {history.purchases.length > 0 && <section className="sheet"><header><h2>Derniers achats</h2></header><table><tbody>{history.purchases.map((m: Row, i: number) => <tr key={i}><td>{m.supplier}<span className="sub">{date(m.at)}, {m.number}</span></td><td className="r">{qu(m.qty, m.unit_name)}</td><td className="r">{dt(m.unit_cost)} HT</td></tr>)}</tbody></table></section>}
       <section className="sheet"><header><h2>Historique des prix</h2></header>{history.prices.length ? <table><tbody>{history.prices.map((h: Row) => <tr key={h.id}><td>{FIELD[h.field] ?? h.field.replace('price:', 'Prix ')}<span className="sub">{date(h.at)}, {h.user}</span></td><td className="r">{h.old_value != null && `${dt(h.old_value)} → `}{h.new_value != null ? dt(h.new_value) : 'retiré'}</td></tr>)}</tbody></table> : <div className="body sub">Aucun changement.</div>}</section>
     </div></>}
-    {tags && <TagForm onClose={() => setTags(false)} onPrint={n => { setTags(false); print(<ProductTags product={p!} copies={n} />, 'label'); }} />}
+    {tags && <TagForm product={p!} products={products} onClose={() => setTags(false)} onPrint={(unitId, n) => { setTags(false); print(<ProductTags product={p!} unitId={unitId} copies={n} />, 'label'); }} />}
   </Page>;
 }
-function TagForm({ onClose, onPrint }: { onClose: () => void; onPrint: (n: number) => void }) {
+function TagForm({ product: p, products, onClose, onPrint }: { product: Product; products: Product[]; onClose: () => void; onPrint: (unitId: number | null, n: number) => void }) {
+  const [unitId, setUnit] = useState<number | null>(null);
+  const code = tagCode(p, unitId), owners = code ? codeOwners(products, code) : [], price = listPrice(p, unitId, false);
   const [n, setN] = useState(1);
-  return <FormModal title="Étiquettes de l'article" action="Imprimer" onClose={onClose} onSubmit={async () => onPrint(n)}><Field label="Nombre d'étiquettes" hint="Format 50 × 30 mm"><input type="number" min={1} max={200} autoFocus value={n} onChange={e => setN(Math.min(200, Math.max(1, Number(e.target.value))))} /></Field></FormModal>;
+  return <FormModal title="Étiquettes de l'article" action="Imprimer" disabled={!code || owners.length > 1} onClose={onClose} onSubmit={async () => onPrint(unitId, n)}>
+    <Field label="Vendu par"><select value={unitId ?? ''} onChange={e => setUnit(Number(e.target.value) || null)}><option value="">{p.baseUnit}</option>{p.units.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}</select></Field>
+    <div className="wide">{!code ? <div className="notice warn" style={{ margin: 0 }}>Cette unité n'a pas de code-barres. Ajoutez-en un sur la fiche, sinon l'étiquette vendrait une seule {p.baseUnit}.</div> : owners.length > 1 ? <div className="notice bad" style={{ margin: 0 }}>{sharedCode(owners)}</div> : <>Code <b>{code}</b>, prix affiché : <b>{price ? dt(price) : 'à définir'}</b></>}</div>
+    <Field label="Nombre d'étiquettes" hint="Format 50 × 30 mm"><input type="number" min={1} max={200} autoFocus value={n} onChange={e => setN(Math.min(200, Math.max(1, Number(e.target.value))))} /></Field></FormModal>;
 }
 
 export function ImportPage() {

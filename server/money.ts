@@ -1,13 +1,27 @@
-import { audit, can, fail, need, now, once, type Ctx } from './db.ts';
+import { audit, can, fail, need, now, once, settings, when, type Ctx } from './db.ts';
 import { ledger } from './purchases.ts';
+import { formatMoney } from '../shared/units.ts';
 
 export type Method = 'cash' | 'card' | 'transfer' | 'cheque' | 'bill';
 
 export const openSessionOf = (ctx: Ctx) => ctx.db.get('SELECT * FROM cash_sessions WHERE user_id = ? AND closed_at IS NULL', ctx.user.id);
 
-function record(ctx: Ctx, type: string, amount: number, ref: string | null, note: string) {
-  const s = openSessionOf(ctx) ?? fail("Ouvrez d'abord votre caisse.", 'no_cash_session', 409);
-  ctx.db.run('INSERT INTO cash_movements (session_id, at, type, amount, ref, note) VALUES (?,?,?,?,?,?)', s.id, now(), type, amount, ref, note);
+/** The open till, or for something that happened earlier, the one that was open then. */
+function sessionAt(ctx: Ctx) {
+  const then = ctx.at && ctx.db.get('SELECT * FROM cash_sessions WHERE user_id = ? AND opened_at <= ? AND (closed_at IS NULL OR closed_at > ?) ORDER BY id DESC LIMIT 1', ctx.user.id, ctx.at, ctx.at);
+  return then || openSessionOf(ctx) || (ctx.at && ctx.db.get('SELECT * FROM cash_sessions WHERE user_id = ? ORDER BY id DESC LIMIT 1', ctx.user.id)) || fail("Ouvrez d'abord votre caisse.", 'no_cash_session', 409);
+}
+/** True when the till was already closed: its money was counted, so only the expected amount was wrong. */
+function record(ctx: Ctx, type: string, amount: number, ref: string | null, note: string): boolean {
+  const s = sessionAt(ctx);
+  ctx.db.run('INSERT INTO cash_movements (session_id, at, type, amount, ref, note) VALUES (?,?,?,?,?,?)', s.id, when(ctx), type, amount, ref, note);
+  if (s.closed_at) ctx.db.run('UPDATE cash_sessions SET expected = expected + ? WHERE id = ?', amount, s.id);
+  return !!s.closed_at;
+}
+/** Money handed out by an employee stays under a limit; above it, someone with the permission does it. */
+export function limitCashOut(ctx: Ctx, amount: number) {
+  const { maxCashOut } = settings(ctx.db);
+  if (amount > maxCashOut && !can(ctx, 'cash.withdraw')) fail(`Au-delà de ${formatMoney(maxCashOut)}, une sortie d'espèces doit être faite par l'administrateur.`, 'cash_limit', 403);
 }
 export const cashIn = (ctx: Ctx, amount: number, type: string, ref: string | null = null, note = '') => record(ctx, type, amount, ref, note);
 export const cashOut = (ctx: Ctx, amount: number, type: string, note = '', ref: string | null = null) => record(ctx, type, -amount, ref, note);
@@ -39,9 +53,10 @@ export function cashState(ctx: Ctx) {
   };
 }
 export function addExpense(ctx: Ctx, input: { id: string; category: string; amount: number; note: string; fromTill: boolean }) {
-  if (input.fromTill) need(ctx, 'cash.use'); else need(ctx, 'finance.view');
+  const isExpense = input.category !== 'Retrait du propriétaire';
+  if (!input.fromTill) need(ctx, 'finance.view');
+  else { need(ctx, 'cash.use'); need(ctx, isExpense ? 'cash.expense' : 'cash.withdraw'); limitCashOut(ctx, input.amount); }
   return once(ctx, input.id, 'expense', () => {
-    const isExpense = input.category !== 'Retrait du propriétaire';
     if (isExpense) ctx.db.run('INSERT INTO expenses (at, category, amount, note, from_till, user_id) VALUES (?,?,?,?,?,?)', now(), input.category, input.amount, input.note, input.fromTill ? 1 : 0, ctx.user.id);
     if (input.fromTill) cashOut(ctx, input.amount, isExpense ? 'expense' : 'withdrawal', [input.category, input.note].filter(Boolean).join(' : '));
     audit(ctx, 'create', 'expense', null, input);
@@ -100,7 +115,7 @@ export function addPayment(ctx: Ctx, p: { saleId: string | null; customerId: num
   if (p.method === 'bill' && !p.dueDate) fail("Indiquez l'échéance de la traite.");
   if (later && !p.customerId) fail('Choisissez un client pour un paiement par chèque ou traite.');
   ctx.db.run(`INSERT INTO payments (at, direction, sale_id, customer_id, method, amount, reference, due_date, status, user_id) VALUES (?,'in',?,?,?,?,?,?,?,?)`,
-    now(), p.saleId, p.customerId, p.method, p.amount, p.reference, p.method === 'bill' ? p.dueDate : null, later ? 'pending' : 'done', ctx.user.id);
+    when(ctx), p.saleId, p.customerId, p.method, p.amount, p.reference, p.method === 'bill' ? p.dueDate : null, later ? 'pending' : 'done', ctx.user.id);
 }
 
 /** Cheques and bills (traites) still to be cashed or paid. */

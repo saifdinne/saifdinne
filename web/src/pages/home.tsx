@@ -1,15 +1,17 @@
 import { Link } from 'react-router-dom';
-import { useApi } from '../api.ts';
-import { DayBars, dateTime, dt, Loading, Loc, Page, qt, qu, useSession } from '../ui.tsx';
+import { post, useApi } from '../api.ts';
+import { DayBars, dateTime, dt, Loading, Loc, Page, qt, qu, useAction, useSession } from '../ui.tsx';
 import { ACTIONS } from './admin.tsx';
 
 export function HomePage() {
   const { user, can } = useSession();
   const { data: d, error } = useApi('/home');
+  const { run, busy } = useAction();
   if (!d) return <Page title={`Bonjour ${user.name}`}><Loading error={error} /></Page>;
   const today = d.days?.at(-1);
   const tasks: [number, string, string][] = ([
-    [d.pendingAdjustments, 'Écarts de stock à valider', '/stock?onglet=valider'], [d.pendingCounts, 'Comptages à valider', '/stock?onglet=comptage'], [d.draftOrders, 'Commandes à approuver', '/achats'],
+    [d.pendingAdjustments, 'Écarts de stock à valider', '/stock?onglet=valider'], [d.pendingCounts, 'Comptages à valider', '/stock?onglet=comptage'], [d.draftOrders, 'Commandes à approuver', '/achats'], [d.pendingReceipts, 'Réceptions différentes de la commande, à valider', '/achats?onglet=commandes'],
+    [d.sharedCodes, 'Codes utilisés par plusieurs articles', '/articles?filtre=codes'],
     [d.noPrice, 'Articles sans prix de vente', '/articles?filtre=prix'], [d.dueSoon ?? 0, 'Traites à échéance sous 7 jours', '/rapports?onglet=cheques'],
   ] as [number, string, string][]).filter(([n]) => n > 0);
   return <Page title={`Bonjour ${user.name}`} actions={can('sales.sell') && <Link className="button primary" to="/vente">Ouvrir le comptoir</Link>}>
@@ -26,8 +28,8 @@ export function HomePage() {
       {d.negative.length > 0 && <section className="sheet"><header><h2>Stock négatif</h2></header><div className="body sub" style={{ paddingBottom: 4 }}>Vendu alors que le stock enregistré était vide. Comptez ces emplacements.</div>
         <table><tbody>{d.negative.map((p: any, i: number) => <tr key={i}><td><Link to={`/articles/${p.id}`}>{p.name}</Link></td><td><Loc code={p.code} /></td><td className="r bad">{qu(p.qty, p.base_unit)}</td></tr>)}</tbody></table></section>}
       {d.days && <section className="sheet"><header><h2>Ventes des 14 derniers jours</h2></header><div className="body"><DayBars days={d.days} /></div></section>}
-      {d.review?.length > 0 && <section className="sheet"><header><h2>À vérifier</h2>{can('admin') && <Link to="/reglages?onglet=journal">Voir le journal</Link>}</header>
-        <table><tbody>{d.review.map((r: any) => <tr key={r.id}><td>{describe(r)}<span className="sub">{r.user}, {dateTime(r.at)}</span></td></tr>)}</tbody></table></section>}
+      {d.review?.length > 0 && <section className="sheet"><header><h2>À vérifier{d.toReview > d.review.length && ` (${d.toReview})`}</h2>{can('admin') && <Link to="/reglages?onglet=journal">Voir le journal</Link>}</header>
+        <table><tbody>{d.review.map((r: any) => <tr key={r.id}><td>{describe(r)}<span className="sub">{r.user}, {dateTime(r.at)}</span></td><td className="r"><button disabled={busy} onClick={() => run(() => post(`/audit/${r.id}/reviewed`))}>Vu</button></td></tr>)}</tbody></table></section>}
     </div>
   </Page>;
 }

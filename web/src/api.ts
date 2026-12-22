@@ -4,8 +4,10 @@ import type { Product } from '../../server/catalog.ts';
 import type { Settings } from '../../server/db.ts';
 import type { SaleInput } from '../../server/sales.ts';
 import type { Permission } from '../../shared/permissions.ts';
+import * as queue from './queue.ts';
+import type { Waiting } from './queue.ts';
 
-export type { Product, SaleInput, Settings };
+export type { Product, SaleInput, Settings, Waiting };
 export type Row = Record<string, any>;
 export interface Me { setup: boolean; user: { id: number; name: string; permissions: Permission[] } | null; settings: Settings | null }
 export interface Customer { id: number; name: string; phone: string; address: string; taxId: string; kind: 'individual' | 'pro'; creditLimit: number; note: string; active: boolean; balance: number }
@@ -115,31 +117,45 @@ export function useProducts() {
 export const useCustomers = () => useApi<Customer[]>('/customers', true);
 
 /* ---- Sales waiting for the server ---- */
-export interface Waiting { sale: SaleInput; total: number; at: string; userId: number; error?: string }
-let waiting: Waiting[] = [];
-const save = async (list: Waiting[]) => { waiting = list; emit(); await set('waiting', list); };
-export const loadWaiting = async () => { waiting = (await get<Waiting[]>('waiting').catch(() => undefined)) ?? []; emit(); };
+let waiting: Waiting[] = [], recheck: ReturnType<typeof setTimeout> | undefined;
+/** The list on screen is only a copy: the storage of the device decides. Sales being sent by an open tab are not waiting yet. */
+export async function loadWaiting() {
+  const list = await queue.all().catch(() => null);
+  if (!list) return;
+  const busy = list.filter(w => w.sendingUntil && w.sendingUntil > Date.now());
+  waiting = list.filter(w => !busy.includes(w));
+  emit();
+  clearTimeout(recheck);
+  if (busy.length) recheck = setTimeout(loadWaiting, Math.max(...busy.map(w => w.sendingUntil!)) - Date.now() + 500);
+}
+queue.onOtherTab(loadWaiting);
 export const useWaiting = () => useSyncExternalStore(subscribe, () => waiting);
-export const addWaiting = (w: Waiting) => save([...waiting, w]);
-export const dropWaiting = (id: string) => save(waiting.filter(w => w.sale.id !== id));
+/** Made by this person, in this shop and not in the demo or another database opened at the same address. */
+export const isOwn = (w: Waiting, userId: number, shop: string) => w.userId === userId && (!w.shop || !shop || w.shop === shop);
+export const keepSale = async (w: Waiting) => { await queue.put(w); await loadWaiting(); };
+export const dropSale = async (id: string) => { await queue.remove(id); await loadWaiting(); };
+/** How long a sale being sent is left to the tab that made it: a little more than the longest request. */
+export const SENDING = 15_000;
 
 let sending = false;
-/** Sends saved sales in order. The sale id makes a repeated send harmless. */
-export async function sendWaiting(userId: number) {
+/** Sends the sales kept on this device, in order. The sale id makes a repeated send harmless, also from two tabs at once. */
+export async function sendWaiting(userId: number, shop: string) {
   if (sending) return;
   sending = true;
   let sent = 0;
   try {
-    for (const w of waiting.filter(x => x.userId === userId)) {
+    await loadWaiting();
+    for (const w of waiting.filter(x => isOwn(x, userId, shop))) {
       try {
-        await request('POST', '/sales', { ...w.sale, offline: true });
-        await save(waiting.filter(x => x.sale.id !== w.sale.id));
-        sent++;
+        await request('POST', '/sales', { ...w.sale, offline: true, madeAgo: Math.max(0, Date.now() - Date.parse(w.at)) });
       } catch (e) {
-        if (isOffline(e)) break;
+        if (isOffline(e) || (e as ApiError).code === 'login') break;
         const message = (e as Error).message;
-        if (w.error !== message) await save(waiting.map(x => (x.sale.id === w.sale.id ? { ...x, error: message } : x)));
+        if (w.error !== message) await queue.put({ ...w, error: message });
+        continue;
       }
+      await queue.remove(w.sale.id);
+      sent++;
     }
-  } finally { sending = false; if (sent) refresh(); }
+  } finally { sending = false; await loadWaiting(); if (sent) refresh(); }
 }
