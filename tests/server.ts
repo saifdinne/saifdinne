@@ -6,9 +6,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 
+/** Programs still using a folder. Windows refuses to delete an open database, so they stop first. */
+const running = new Map<string, (() => Promise<void>)[]>();
+
 export function folder(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'rackwell-test-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(async () => {
+    for (const kill of running.get(dir) ?? []) await kill();
+    running.delete(dir);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
   return dir;
 }
 export async function freePort() {
@@ -22,7 +29,8 @@ export async function freePort() {
 /** The real program, in its own process, so it can be killed. */
 export async function start(t: TestContext, dir: string, port: number, securePort = 0) {
   const child = spawn(process.execPath, ['server/index.ts'], { env: { ...process.env, PORT: String(port), PORT_HTTPS: String(securePort), HOST: '127.0.0.1', RACKWELL_DB: join(dir, 'rackwell.db'), RACKWELL_BACKUPS: '', RACKWELL_BACKUP_COPY: '' }, stdio: 'pipe' });
-  t.after(() => child.kill('SIGKILL'));
+  const kill = async () => { child.kill('SIGKILL'); if (child.exitCode === null && child.signalCode === null) await once(child, 'exit'); };
+  running.set(dir, [...(running.get(dir) ?? []), kill]);
   let out = '';
   child.stdout.on('data', d => { out += d; });
   child.stderr.on('data', d => { out += d; });
@@ -38,6 +46,5 @@ export async function start(t: TestContext, dir: string, port: number, securePor
     return r.json();
   };
   const get = async (path: string) => { const r = await fetch(`http://127.0.0.1:${port}/api${path}`, { headers: { cookie } }); if (!r.ok) throw new Error(await r.text()); return r.json(); };
-  const kill = async () => { child.kill('SIGKILL'); if (child.exitCode === null && child.signalCode === null) await once(child, 'exit'); };
   return { get, post, kill };
 }
