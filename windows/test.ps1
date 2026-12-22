@@ -33,6 +33,8 @@ Post '/setup' @{ name = 'Patron'; username = 'patron'; password = 'motdepasse'; 
 Post '/customers' @{ name = 'Client gardé'; kind = 'individual' } | Out-Null
 $owner = (Get-CimInstance Win32_Process -Filter "ProcessId = $((Mine)[0].Id)" | Invoke-CimMethod -MethodName GetOwnerSid).Sid
 Check ($owner -eq 'S-1-5-19') 'runs without administrator rights'
+# The program answers before its first backup is finished.
+for ($i = 0; $i -lt 30 -and -not (Get-ChildItem $usb -Filter 'rackwell-*.db'); $i++) { Start-Sleep 1 }
 Check (Get-ChildItem $usb -Filter 'rackwell-*.db') 'second copy written'
 
 Mine | Stop-Process -Force

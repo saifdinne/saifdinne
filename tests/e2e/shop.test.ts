@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync } from 'node:fs';
 import { after, before, describe, test, type TestContext } from 'node:test';
+import Database from 'better-sqlite3';
 import { chromium, type Browser, type Page } from 'playwright';
 import { folder, freePort, start } from '../server.ts';
 
@@ -96,6 +97,205 @@ test('every screen opens on a phone without an error or sideways scrolling', asy
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     assert.ok(overflow <= 0, `${path} is ${overflow}px too wide`);
   }
+  assert.deepEqual(errors, []);
+});
+
+/** Offline, with the counter open: the sales kept in the storage of the browser. */
+const kept = (page: Page) => page.evaluate(() => new Promise<number>((yes, no) => {
+  const r = indexedDB.open('rackwell-ventes', 1);
+  r.onsuccess = () => { const n = r.result.transaction('ventes').objectStore('ventes').count(); n.onsuccess = () => { r.result.close(); yes(n.result); }; };
+  r.onerror = () => no(r.error);
+}));
+const total = async (server: Awaited<ReturnType<typeof start>>) => (await sales(server)).reduce((a, s) => a + s.total, 0);
+
+test('two tabs sell while the main PC is off: both sales arrive, once, with their own hour', async t => {
+  const { page, server, port, dir, errors } = await shop(t);
+  const second = await page.context().newPage();
+  second.on('pageerror', e => errors.push(e.message));
+  await second.goto(`http://localhost:${port}/vente`);
+  await page.locator('.results').getByText('Marteau').waitFor();
+  await second.locator('.results').getByText('Marteau').waitFor();
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await server.kill();
+  for (const tab of [page, second]) { await tab.bringToFront(); await sell(tab); await tab.getByRole('heading', { name: 'Vente gardée sur cet appareil' }).waitFor(); }
+  assert.equal(await kept(page), 2);
+  await page.getByText("2 ventes en attente d'envoi").waitFor(); // the first tab learns about the sale of the second
+  await second.close();
+  await page.reload();
+  await page.getByText("2 ventes en attente d'envoi").waitFor();
+  const soldBefore = Date.now();
+  await new Promise(r => setTimeout(r, 1500));
+
+  const again = await start(t, dir, port);
+  const third = await page.context().newPage(); // two tabs send at the same time
+  await third.goto(`http://localhost:${port}/vente`);
+  for (const tab of [page, third]) await tab.getByText("en attente d'envoi").waitFor({ state: 'detached', timeout: 30_000 });
+  await again.post('/login', account);
+  assert.equal((await sales(again)).length, 2);
+  assert.equal(await total(again), 37_000);
+  assert.equal((await again.get('/products'))[0].qty, -2000);
+  assert.equal((await again.get('/cash')).session.movements.length, 2);
+  for (const s of await again.get('/sales')) assert.ok(Date.parse(s.at) < soldBefore + 1000, `${s.at} is the hour of the sale, not of its sending`);
+  assert.equal(await kept(page), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('an answer that is lost does not make a second sale', async t => {
+  const { page, server, errors } = await shop(t);
+  await page.locator('.results').getByText('Marteau').waitFor();
+  await page.route('**/api/sales', async route => { if (route.request().method() === 'POST') await route.fetch(); await route.abort(); });
+  await sell(page);
+  await page.getByRole('heading', { name: 'Vente gardée sur cet appareil' }).waitFor();
+  await page.unroute('**/api/sales');
+  await page.getByText("en attente d'envoi").waitFor({ state: 'detached', timeout: 30_000 });
+  assert.deepEqual((await sales(server)).map(s => s.total), [18_500]);
+  assert.deepEqual(errors, []);
+});
+
+test('a browser stopped in the middle of a sale neither loses it nor offers it again', async t => {
+  const { page, server } = await shop(t);
+  await page.locator('.results').getByText('Marteau').waitFor();
+  await page.route('**/api/sales', () => {}); // never answers, and never reaches the server
+  await sell(page);
+  await page.waitForFunction(() => sessionStorage.getItem('sending'));
+  await page.unroute('**/api/sales');
+  await page.reload();
+  await page.getByText('Panier vide').waitFor();
+  assert.equal(await kept(page), 1);
+  await page.waitForFunction(() => document.querySelector('.banner') === null, null, { timeout: 5000 });
+  for (let i = 0; i < 40 && !(await sales(server)).length; i++) await new Promise(r => setTimeout(r, 1000));
+  assert.equal(await total(server), 18_500);
+});
+
+test('without storage, a sale is refused while the server is off, and the basket stays', async t => {
+  const { page, server, port, dir } = await shop(t);
+  await page.addInitScript(() => { const open = IDBFactory.prototype.open; IDBFactory.prototype.open = function (name, version) { if (name === 'rackwell-ventes') throw new DOMException('Quota', 'QuotaExceededError'); return open.call(this, name, version); }; });
+  await page.goto(`http://localhost:${port}/vente`);
+  await page.locator('.results').getByText('Marteau').waitFor();
+  await sell(page); // the server answers: no storage needed
+  await page.getByRole('heading', { name: 'Vente enregistrée' }).waitFor();
+  await page.getByRole('button', { name: 'Client suivant' }).click();
+  await server.kill();
+  await sell(page);
+  await page.getByText('Vente non enregistrée').waitFor();
+  await page.getByRole('button', { name: 'Valider le paiement' }).waitFor();
+  const again = await start(t, dir, port);
+  await page.getByRole('button', { name: 'Valider le paiement' }).click();
+  await page.getByRole('heading', { name: 'Vente enregistrée' }).waitFor();
+  await again.post('/login', account);
+  assert.equal(await total(again), 37_000);
+});
+
+test('a basket on hold taken on two devices is paid once, also after the page is loaded again', async t => {
+  const { page, server, port, errors } = await shop(t);
+  await page.locator('.results').getByText('Marteau').waitFor();
+  await page.keyboard.type('6191234567890');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Mettre en attente' }).click();
+  await page.getByText('Panier vide').waitFor();
+  const second = await page.context().newPage();
+  await second.goto(`http://localhost:${port}/vente`);
+  for (const tab of [page, second]) {
+    await tab.getByRole('button', { name: /En attente/ }).click();
+    await tab.getByRole('button', { name: 'Reprendre' }).click();
+    await tab.locator('.cart-lines').getByText('Marteau').waitFor();
+  }
+  await second.reload(); // the basket still knows where it came from
+  await second.locator('.cart-lines').getByText('Marteau').waitFor();
+  const pay = async (tab: Page) => { await tab.bringToFront(); await tab.getByRole('button', { name: 'Encaisser (F9)' }).click(); await tab.getByRole('button', { name: 'Valider le paiement' }).click(); };
+  await pay(page);
+  await page.getByRole('heading', { name: 'Vente enregistrée' }).waitFor();
+  await pay(second);
+  await second.getByText(/Ce panier a déjà été encaissé : T-/).waitFor();
+  assert.equal((await sales(server)).length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('a label shows the price of the unit that its code sells, and a shared code is refused', async t => {
+  const { page, server, port, dir, errors } = await shop(t);
+  const vis = { name: 'Vis', baseUnit: 'pièce', price: 100, vatRate: 19, minStock: 0, maxStock: 0, units: [{ name: 'boîte', factor: 200_000, price: 15_000 }, { name: 'sachet', factor: 50_000 }], barcodes: [{ code: '6190000000017', unitName: 'boîte' }] };
+  const { id, sku } = await server.post('/products', vis);
+  await page.goto(`http://localhost:${port}/articles/${id}`);
+  await page.evaluate(() => { window.print = () => {}; });
+  const label = async (unit: string) => { await page.getByRole('button', { name: 'Imprimer des étiquettes' }).click(); await page.getByLabel('Vendu par').selectOption({ label: unit }); };
+  await label('sachet');
+  await page.getByText("Cette unité n'a pas de code-barres").waitFor();
+  assert.ok(await page.getByRole('button', { name: 'Imprimer', exact: true }).isDisabled());
+  await page.getByRole('button', { name: 'Annuler' }).click();
+  for (const [unit, code, price] of [['pièce', sku, '0,100'], ['boîte', '6190000000017', '15,000']] as const) {
+    await label(unit);
+    await page.getByRole('button', { name: 'Imprimer', exact: true }).click();
+    const tag = await page.locator('.paper .tag').textContent();
+    assert.ok(tag!.includes(code) && tag!.includes(unit) && tag!.includes(price), tag!);
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+    // The counter asks the same price for that code.
+    await page.goto(`http://localhost:${port}/vente`);
+    await page.locator('.results').getByText('Vis').waitFor();
+    await page.keyboard.type(code);
+    await page.keyboard.press('Enter');
+    await page.locator('.cart-total').getByText(price).waitFor();
+    await page.getByRole('button', { name: 'Vider le panier' }).click();
+    await page.goto(`http://localhost:${port}/articles/${id}`);
+    await page.evaluate(() => { window.print = () => {}; });
+  }
+  // A conflict from before the rule existed.
+  const db = new Database(`${dir}/rackwell.db`);
+  db.prepare('INSERT INTO barcodes VALUES (?, 1, NULL)').run(sku);
+  db.prepare('UPDATE products SET brand = ? WHERE id = 1').run('x');
+  db.close();
+  await page.goto(`http://localhost:${port}/vente`);
+  await page.locator('.results').getByText('Vis').waitFor();
+  await page.keyboard.type(sku);
+  await page.keyboard.press('Enter');
+  await page.getByText('Ce code désigne plusieurs articles').waitFor();
+  await page.getByText('Panier vide').waitFor();
+  await page.goto(`http://localhost:${port}/`);
+  await page.getByText('Codes utilisés par plusieurs articles').click();
+  await page.locator('tbody').getByText('Marteau').waitFor();
+  assert.equal(await page.locator('tbody tr').count(), 2);
+  assert.deepEqual(errors, []);
+});
+
+test('an employee receives too much, the administrator approves; then a return shows where to put the goods', async t => {
+  const { page, server, port, errors } = await shop(t);
+  await server.post('/users', { name: 'Vendeur', username: 'vendeur', password: 'motdepasse', roleId: 2, active: true });
+  await server.post('/suppliers', { name: 'Fournisseur' });
+  await server.post('/orders', { id: 'commande-1', supplierId: 1, lines: [{ productId: 1, unitId: null, qty: 10_000, unitCost: 9_000 }] });
+  await server.post('/orders/1/status', { status: 'approved' });
+  const context = await browser.newContext({ locale: 'fr-FR' });
+  t.after(() => context.close());
+  const clerk = await context.newPage();
+  clerk.setDefaultTimeout(15_000);
+  clerk.on('pageerror', e => errors.push(e.message));
+  await clerk.goto(`http://localhost:${port}/achats`);
+  await clerk.getByLabel('Identifiant').fill('vendeur');
+  await clerk.getByLabel('Mot de passe').fill('motdepasse');
+  await clerk.getByRole('button', { name: 'Se connecter' }).click();
+  await clerk.getByRole('button', { name: /^BC-/ }).click();
+  await clerk.getByRole('button', { name: 'Réceptionner', exact: true }).click();
+  await clerk.getByLabel('Quantité').fill('12');
+  await clerk.getByText("attendra l'accord de l'administrateur").waitFor();
+  await clerk.getByRole('combobox', { name: 'Emplacement' }).fill('MAG');
+  await clerk.getByRole('option', { name: 'MAGASIN' }).click();
+  await clerk.getByRole('button', { name: 'Enregistrer la réception' }).click();
+  await clerk.getByRole('heading', { name: 'Réception à valider' }).waitFor();
+  assert.equal((await server.get('/products'))[0].qty, 0);
+
+  await page.goto(`http://localhost:${port}/`);
+  await page.getByText('Réceptions différentes de la commande').click();
+  await page.getByText(/12\spièces pour 10\spièces/).waitFor();
+  await page.getByRole('button', { name: 'Valider la réception' }).click();
+  await page.getByText('Reçue', { exact: true }).waitFor();
+  assert.equal((await server.get('/products'))[0].qty, 12_000);
+
+  await server.post('/sales', { id: 'vente-retour', docType: 'ticket', lines: [{ productId: 1, qty: 2000, unitPrice: 18_500 }], payments: [{ method: 'cash', amount: 37_000 }] });
+  await page.goto(`http://localhost:${port}/ventes/vente-retour`);
+  await page.getByRole('button', { name: 'Faire un retour' }).click();
+  await page.getByLabel('Quantité reprise de Marteau').fill('1');
+  await page.getByRole('dialog').getByText('MAGASIN').waitFor();
+  await page.getByRole('button', { name: /^Rembourser/ }).click();
+  await page.getByText('Repris : 1').waitFor();
+  assert.equal((await server.get('/products'))[0].qty, 11_000);
   assert.deepEqual(errors, []);
 });
 });

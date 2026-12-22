@@ -20,6 +20,8 @@ Open http://localhost:3000 and sign in as `patron` (administrator) or `vendeur` 
 
 Rackwell runs on one Windows PC in the shop. Other PCs, tablets and phones on the same network open it in their browser, so an internet cut does not stop anything.
 
+No version is published yet. Until the Releases page has one, follow [Without the package](#without-the-package).
+
 1. Download `Rackwell-…-windows.zip` from the [Releases page](https://github.com/saifdinne/saifdinne/releases) on the main PC. Right-click it, open **Properties**, tick **Unblock** if it is there, then extract it.
 2. Double-click `Installer.cmd` and accept the Windows question. Nothing else has to be installed. (`Demo.cmd` opens the demo without installing.)
 3. Open http://localhost:3000 and create the administrator account. Do this straight away: until it is done, anyone on the network could.
@@ -65,23 +67,38 @@ On Linux or macOS, or to run from the source: `npm ci`, `npm run build`, then `n
 
 ## What it does
 
-- **Articles:** several units per article (box, metre, kilo), several barcodes, retail and professional prices, price history, synonyms in any language, CSV import and export, printed labels.
-- **Comptoir:** scanner or typed search, typing mistakes tolerated, mixed payments, credit within a limit, invoices, quotes, baskets on hold, returns.
-- **Achats:** orders with approval, partial deliveries, average cost including transport, supplier balances, reorder list.
+- **Articles:** several units per article (box, metre, kilo), several barcodes, retail and professional prices, price history, synonyms in any language, CSV import and export. One code means one article and one unit; labels are printed for a chosen unit, with its own code and price.
+- **Comptoir:** scanner or typed search, typing mistakes tolerated, mixed payments, credit within a limit, invoices that keep the names and addresses of their day, quotes, baskets on hold that can be paid once, choice of the shelf when an article is in several places, returns to the original shelves.
+- **Achats:** orders with approval, partial deliveries, deliveries that differ from the order held for approval, average cost including transport, supplier balances, reorder list.
 - **Stock:** every change is a movement that cannot be edited, transfers, reported losses with approval, counts that allow sales to continue.
 - **Plan:** racks in 2D and 3D, location codes such as `A01-02-N3`, "where is this article?".
 - **Caisse, clients, rapports:** till opening and closing, account statements, cheques and bills, margin, sleeping stock, requests not served.
-- **Réglages:** users, roles with 20 permissions, activity log.
+- **Réglages:** users, roles with 22 permissions, limits, activity log.
 
 ## When the main PC does not answer
 
-A device that already has the counter open keeps selling cash or credit. Sales wait on that device and are sent when the PC is back. Sending twice is harmless. On devices that reach the PC over plain `http`, do not close or reload the page meanwhile: browsers only allow full offline start on `https` or on the main PC itself.
+A device that already has the counter open keeps selling cash or credit. Each sale is written to the storage of that device before it is confirmed, and sent when the PC is back, even if the browser was closed meanwhile. It keeps the hour it was made and goes to the till that was open then. Sending twice is harmless, also from two tabs. If the device cannot store the sale, the counter says so and does not confirm it. On devices that reach the PC over plain `http`, do not close or reload the page if you want to keep selling: the sales are safe, but browsers only allow full offline start on `https` or on the main PC itself.
+
+## Rules to decide
+
+These are starting values, chosen so that the shop can work. The owner should confirm each one.
+
+| Question | Now | Where to change it |
+|---|---|---|
+| Where do returned goods go? | Back to the shelves they were sold from; the seller can pick another | Réglages |
+| How much cash can an employee hand out for one refund or expense? | 100 DT | Réglages, or the permission "Retirer de l'argent pour le propriétaire" |
+| Who takes money out for the owner? | The administrator | Role permissions |
+| Can an employee do returns? | Yes | Role permission "Faire des retours clients" |
+| When does a delivery need approval? | More than ordered, or a price more than 5 % away | Réglages |
+| Who sees supplier prices on orders? | Those who prepare or approve orders. Someone who only receives does not | Role permission "Préparer les commandes fournisseurs" |
+| Can an article be sold when the recorded stock is empty? | Yes, and it shows on the home page. Look at "Stock négatif" and "À vérifier" every day | Not a setting, see [decision 4](decisions.md) |
 
 ## Before real use
 
 - Have an accountant confirm VAT rates, stamp duty, invoice wording and numbering. The 19 % rate is only a starting value and stamp duty starts at zero.
 - Check the rules for customer data with the INPDP or a lawyer.
 - Test the real scanner, receipt printer (72 mm wide) and label printer (50 × 30 mm).
+- Install, update, go back and restore once on a spare computer, with backups on a separate disk.
 - Import and count one category, then run it beside the current method for two weeks.
 
 ## Not included

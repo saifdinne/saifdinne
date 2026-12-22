@@ -25,7 +25,8 @@ function Stop-Rackwell {
   if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $task }
   for ($i = 0; $i -lt 40; $i++) {
     # Only our own copy of Node.js, never another program that uses Node.js.
-    $mine = @(Get-Process -Name node -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$app\") })
+    # Path is read once: it becomes empty when the process ends meanwhile, and -like accepts that.
+    $mine = @(Get-Process -Name node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app\*" })
     if (-not $mine) { return }
     $mine | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 500

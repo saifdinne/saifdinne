@@ -2,13 +2,16 @@ import { Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { lineTotal } from '../../../shared/units.ts';
+import type { Permission } from '../../../shared/permissions.ts';
 import { post, uid, useApi, useProducts, type Product, type Row } from '../api.ts';
 import { LEDGER } from '../print.tsx';
-import { Badge, date, dt, Empty, Field, FormModal, Loading, LocationPicker, METHODS, Modal, Num, Page, ProductPicker, qt, qu, Tabs, useAction, useSession } from '../ui.tsx';
+import { Badge, date, dateTime, dt, Empty, Field, FormModal, Loading, Loc, LocationPicker, METHODS, Modal, Num, Page, ProductPicker, qt, qu, Tabs, useAction, useSession } from '../ui.tsx';
 import { PaymentForm } from './customers.tsx';
 
 const STATUS: Record<string, [string, 'good' | 'warn' | undefined]> = { draft: ['À approuver', 'warn'], approved: ['Approuvée', undefined], partial: ['Reçue en partie', 'warn'], received: ['Reçue', 'good'], cancelled: ['Annulée', undefined] };
-interface Line { productId: number; name: string; baseUnit: string; units: Product['units']; unitId: number | null; qty: number | null; cost: number | null; locationId: number | null; orderLineId?: number; unitName?: string }
+interface Line { productId: number; name: string; baseUnit: string; units: Product['units']; unitId: number | null; qty: number | null; cost: number | null; locationId: number | null; orderLineId?: number; unitName?: string; left?: number; orderCost?: number | null }
+/** Same rule as the server: preparing an order needs its prices, receiving does not. */
+const seesPrices = (can: (p: Permission) => boolean) => can('purchases.write') || can('costs.view') || can('purchases.approve');
 
 export function Purchases() {
   const { can } = useSession();
@@ -20,9 +23,10 @@ export function Purchases() {
   const [open, setOpen] = useState<Row | null>(null);
   const [form, setForm] = useState<{ kind: 'order' | 'receive'; order?: Row; supplierId?: number; lines?: Line[] } | null>(null);
   if (!orders || !suppliers || !products) return <Page title="Achats"><Loading error={error} /></Page>;
-  return <Page title="Achats" actions={<>{can('stock.receive') && <button onClick={() => setForm({ kind: 'receive' })}>Réceptionner sans commande</button>}{can('purchases.write') && <button className="primary" onClick={() => setForm({ kind: 'order' })}>Nouvelle commande</button>}</>}>
+  return <Page title="Achats" actions={<>{can('stock.receive') && seesPrices(can) && <button onClick={() => setForm({ kind: 'receive' })}>Réceptionner sans commande</button>}{can('purchases.write') && <button className="primary" onClick={() => setForm({ kind: 'order' })}>Nouvelle commande</button>}</>}>
     <Tabs value={tab} onChange={v => setParams({ onglet: v })} items={[['commandes', 'Commandes', orders.filter(o => o.status === 'draft').length], ...(can('purchases.write') ? [['reappro', 'À commander'] as ['reappro', string]] : []), ['fournisseurs', 'Fournisseurs']]} />
-    {tab === 'commandes' && <div className="sheet scroll">{orders.length ? <table><thead><tr><th>Commande</th><th>Fournisseur</th><th>État</th><th className="r">Total HT</th></tr></thead><tbody>{orders.map(o => <tr key={o.id} className="click" onClick={() => setOpen(o)}><td><button className="link" onClick={e => { e.stopPropagation(); setOpen(o); }}>{o.number}</button><span className="sub">{date(o.at)}, {o.user}</span></td><td>{o.supplier}</td><td><Badge tone={STATUS[o.status]![1]}>{STATUS[o.status]![0]}</Badge></td><td className="r">{dt(o.total)}</td></tr>)}</tbody></table> : <Empty title="Aucune commande">Créez d'abord un fournisseur, puis votre première commande.</Empty>}</div>}
+    {tab === 'commandes' && can('stock.receive') && <PendingReceipts />}
+    {tab === 'commandes' && <div className="sheet scroll">{orders.length ? <table><thead><tr><th>Commande</th><th>Fournisseur</th><th>État</th><th className="r">Total HT</th></tr></thead><tbody>{orders.map(o => <tr key={o.id} className="click" onClick={() => setOpen(o)}><td><button className="link" onClick={e => { e.stopPropagation(); setOpen(o); }}>{o.number}</button><span className="sub">{date(o.at)}, {o.user}</span></td><td>{o.supplier}</td><td><Badge tone={STATUS[o.status]![1]}>{STATUS[o.status]![0]}</Badge></td><td className="r">{o.total != null && dt(o.total)}</td></tr>)}</tbody></table> : <Empty title="Aucune commande">Créez d'abord un fournisseur, puis votre première commande.</Empty>}</div>}
     {tab === 'reappro' && <Reorder products={products} onOrder={(supplierId, lines) => setForm({ kind: 'order', supplierId, lines })} />}
     {tab === 'fournisseurs' && <Suppliers suppliers={suppliers} />}
     {open && !form && <OrderView order={orders.find(o => o.id === open.id) ?? open} onClose={() => setOpen(null)} onReceive={o => { setOpen(null); setForm({ kind: 'receive', order: o }); }} />}
@@ -36,33 +40,46 @@ function OrderView({ order: o, onClose, onReceive }: { order: Row; onClose: () =
   const status = (s: string, text: string) => run(async () => { await post(`/orders/${o.id}/status`, { status: s }); toast(text); });
   return <Modal size="large" title={`${o.number}, ${o.supplier}`} onClose={onClose}>
     <p style={{ marginBottom: 10 }}><Badge tone={STATUS[o.status]![1]}>{STATUS[o.status]![0]}</Badge> {o.note}</p>
-    <div className="scroll"><table><thead><tr><th>Article</th><th className="r">Commandé</th><th className="r">Reçu</th><th className="r">Prix HT</th><th className="r">Total HT</th></tr></thead><tbody>{o.lines.map((l: Row) => <tr key={l.id}><td>{l.product}</td><td className="r">{qu(l.qty, l.unit_name)}</td><td className={`r ${l.received && l.received < l.qty ? 'warn' : ''}`}>{qt(l.received)}</td><td className="r">{dt(l.unit_cost)}</td><td className="r">{dt(lineTotal(l.qty, l.unit_cost))}</td></tr>)}</tbody></table></div>
+    <div className="scroll"><table><thead><tr><th>Article</th><th className="r">Commandé</th><th className="r">Reçu</th>{o.total != null && <><th className="r">Prix HT</th><th className="r">Total HT</th></>}</tr></thead><tbody>{o.lines.map((l: Row) => <tr key={l.id}><td>{l.product}</td><td className="r">{qu(l.qty, l.unit_name)}</td><td className={`r ${l.received && l.received < l.qty ? 'warn' : ''}`}>{qt(l.received)}</td>{o.total != null && <><td className="r">{dt(l.unit_cost)}</td><td className="r">{dt(lineTotal(l.qty, l.unit_cost))}</td></>}</tr>)}</tbody></table></div>
     <footer>{can('purchases.approve') && ['draft', 'approved'].includes(o.status) && <button className="danger" disabled={busy} onClick={() => { if (confirm('Annuler cette commande ?')) status('cancelled', 'Commande annulée'); }}>Annuler la commande</button>}
       {can('purchases.approve') && o.status === 'draft' && <button className="primary" disabled={busy} onClick={() => status('approved', 'Commande approuvée')}>Approuver</button>}
       {can('stock.receive') && ['approved', 'partial'].includes(o.status) && <button className="primary" onClick={() => onReceive(o)}>Réceptionner</button>}</footer>
   </Modal>;
 }
 
+/** Deliveries that differ from their order. They change nothing until someone decides. */
+function PendingReceipts() {
+  const { can, toast } = useSession();
+  const { data } = useApi<Row[]>('/receipts/pending');
+  const { run, busy } = useAction();
+  const decide = (id: number, approve: boolean) => run(async () => { const r = await post(`/receipts/${id}/decide`, { approve }); toast(approve ? `Réception ${r.number} enregistrée` : 'Réception refusée'); });
+  return <>{data?.map(r => <section className="sheet" key={r.id}><header><h2>Réception à valider, {r.order}</h2><span className="sub">{r.supplier}, {r.user}, {dateTime(r.at)}{r.doc_number && `, document ${r.doc_number}`}</span></header>
+    <div className="body">{r.reasons.map((x: string) => <p key={x} className="warn">{x}</p>)}<p className="sub">Le stock et la dette ne changent pas avant la décision.</p></div>
+    <div className="scroll"><table><tbody>{r.lines.map((l: Row, i: number) => <tr key={i}><td>{l.product}</td><td><Loc code={l.location} /></td><td className="r">{qu(l.qty, l.unit)}{l.ordered != null && <span className="sub">commandé {qt(l.ordered)}, déjà reçu {qt(l.received)}</span>}</td>{l.unitCost != null && <td className="r">{dt(l.unitCost)}{l.orderCost != null && l.orderCost !== l.unitCost && <span className="sub">prévu {dt(l.orderCost)}</span>}</td>}</tr>)}</tbody></table></div>
+    {can('purchases.approve') && <div className="body actions"><button disabled={busy} onClick={() => { if (confirm('Refuser cette réception ? Les articles livrés ne seront pas ajoutés au stock.')) decide(r.id, false); }}>Refuser</button><button className="primary" disabled={busy} onClick={() => decide(r.id, true)}>Valider la réception</button></div>}</section>)}</>;
+}
+
 /** One form for ordering and for receiving: the same lines, plus a location when goods arrive. */
 function Goods({ kind, order, supplierId: first, lines: initial, products, suppliers, onClose }: { kind: 'order' | 'receive'; order?: Row; supplierId?: number; lines?: Line[]; products: Product[]; suppliers: Row[]; onClose: () => void }) {
-  const { toast } = useSession();
-  const receiving = kind === 'receive';
+  const { toast, can, settings } = useSession();
+  const receiving = kind === 'receive', prices = seesPrices(can);
   const { data: plan } = useApi(receiving ? '/layout' : null);
   const [opId] = useState(uid);
   const [supplierId, setSupplier] = useState(order?.supplier_id ?? first ?? (suppliers.length === 1 ? suppliers[0]!.id : 0));
   const [doc, setDoc] = useState('');
   const [extra, setExtra] = useState<number | null>(null);
-  const [lines, setLines] = useState<Line[]>(() => initial ?? order?.lines.filter((l: Row) => l.received < l.qty).map((l: Row) => ({ productId: l.product_id, name: l.product, baseUnit: l.base_unit, units: [], unitId: null, unitName: l.unit_name, qty: l.qty - l.received, cost: l.unit_cost, locationId: l.default_location_id, orderLineId: l.id })) ?? []);
+  const [lines, setLines] = useState<Line[]>(() => initial ?? order?.lines.filter((l: Row) => l.received < l.qty).map((l: Row) => ({ productId: l.product_id, name: l.product, baseUnit: l.base_unit, units: [], unitId: null, unitName: l.unit_name, qty: l.qty - l.received, cost: l.unit_cost, locationId: l.default_location_id, orderLineId: l.id, left: l.qty - l.received, orderCost: l.unit_cost })) ?? []);
   const up = (i: number, x: Partial<Line>) => setLines(ls => ls.map((l, j) => (j === i ? { ...l, ...x } : l)));
   const add = (p: Product, unitId: number | null) => setLines(ls => [...ls, newLine(p, unitId)]);
   const total = lines.reduce((a, l) => a + lineTotal(l.qty ?? 0, l.cost ?? 0), 0);
   const filled = lines.filter(l => l.qty);
+  const differs = filled.filter(l => l.left != null && (l.qty! > l.left || (l.orderCost != null && Math.abs((l.cost ?? 0) - l.orderCost) * 100 > settings.costTolerance * l.orderCost)));
   const missing = receiving && filled.some(l => !l.locationId);
   return <FormModal size="large" title={receiving ? (order ? `Réception de ${order.number}` : 'Réception sans commande') : 'Nouvelle commande'} action={receiving ? 'Enregistrer la réception' : 'Enregistrer la commande'} onClose={onClose} disabled={!supplierId || !filled.length || missing}
     onSubmit={async () => {
       if (receiving) {
-        const r = await post<{ number: string }>('/receipts', { id: opId, supplierId, orderId: order?.id ?? null, docNumber: doc, extraCost: extra ?? 0, lines: filled.map(l => ({ productId: l.productId, unitId: l.unitId, orderLineId: l.orderLineId, qty: l.qty, unitCost: l.cost ?? 0, locationId: l.locationId })) });
-        toast(`Réception ${r.number} enregistrée`);
+        const r = await post<{ number: string; pending: boolean }>('/receipts', { id: opId, supplierId, orderId: order?.id ?? null, docNumber: doc, extraCost: extra ?? 0, lines: filled.map(l => ({ productId: l.productId, unitId: l.unitId, orderLineId: l.orderLineId, qty: l.qty, unitCost: prices ? l.cost ?? 0 : null, locationId: l.locationId })) });
+        toast(r.pending ? "Réception envoyée à l'administrateur : elle diffère de la commande." : `Réception ${r.number} enregistrée`);
       } else {
         const r = await post<{ number: string }>('/orders', { id: opId, supplierId, note: doc, lines: filled.map(l => ({ productId: l.productId, unitId: l.unitId, qty: l.qty, unitCost: l.cost ?? 0 })) });
         toast(`Commande ${r.number} créée`);
@@ -76,13 +93,14 @@ function Goods({ kind, order, supplierId: first, lines: initial, products, suppl
     {lines.length > 0 && <div className="wide" style={{ display: 'grid', gap: 10 }}>{lines.map((l, i) => <div key={i} className="sheet" style={{ margin: 0 }}><div className="body" style={{ display: 'grid', gap: 10, padding: 12 }}>
       <div className="split"><b>{l.name}</b><button type="button" className="icon" aria-label={`Retirer ${l.name}`} onClick={() => setLines(lines.filter((_, j) => j !== i))}><Trash2 size={16} /></button></div>
       <div className="actions" style={{ alignItems: 'end' }}>
-        <Field label="Quantité"><Num small value={l.qty} onChange={qty => up(i, { qty })} /></Field>
+        <Field label="Quantité" hint={l.left != null ? `Reste ${qt(l.left)}` : undefined}><Num small value={l.qty} onChange={qty => up(i, { qty })} /></Field>
         <Field label="Unité">{l.units.length ? <select value={l.unitId ?? ''} onChange={e => up(i, { unitId: Number(e.target.value) || null, cost: null })}><option value="">{l.baseUnit}</option>{l.units.map(u => <option key={u.id} value={u.id}>{u.name} ({qu(u.factor, l.baseUnit)})</option>)}</select> : <span style={{ lineHeight: '40px' }}>{l.unitName ?? l.baseUnit}</span>}</Field>
-        <Field label="Prix HT par unité"><span style={{ width: 130 }}><Num money value={l.cost} onChange={cost => up(i, { cost })} /></span></Field>
+        {prices && <Field label="Prix HT par unité"><span style={{ width: 130 }}><Num money value={l.cost} onChange={cost => up(i, { cost })} /></span></Field>}
         {receiving && plan && <div className="field" style={{ flex: '1 1 210px' }}><span>Ranger à</span><LocationPicker locations={plan.locations} value={l.locationId} onChange={locationId => up(i, { locationId })} /></div>}
       </div></div></div>)}</div>}
-    {receiving && <Field label="Transport payé au fournisseur" hint="Réparti sur le coût des articles"><Num money value={extra} onChange={setExtra} /></Field>}
-    <div className="due wide"><span>Total HT</span><b>{dt(total)}</b></div>
+    {receiving && prices && <Field label="Transport payé au fournisseur" hint="Réparti sur le coût des articles"><Num money value={extra} onChange={setExtra} /></Field>}
+    {prices && <div className="due wide"><span>Total HT</span><b>{dt(total)}</b></div>}
+    {receiving && differs.length > 0 && <div className="notice warn wide" style={{ margin: 0 }}>{differs.map(l => l.name).join(', ')} : quantité ou prix différent de la commande. {can('purchases.approve') ? 'En enregistrant, vous acceptez cette différence.' : "La réception attendra l'accord de l'administrateur."}</div>}
     {missing && <div className="wide sub warn">Choisissez où ranger chaque article.</div>}
   </FormModal>;
 }

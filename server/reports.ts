@@ -1,4 +1,5 @@
-import { can, dayStart, LOCAL_DAY, need, today, type Ctx } from './db.ts';
+import { countSharedCodes } from './catalog.ts';
+import { can, dayStart, fail, LOCAL_DAY, need, now, today, type Ctx } from './db.ts';
 
 const HT = (t: string, v: string) => `${t} * 100.0 / (100 + ${v})`;
 const COST = (l: string, qty = `${l}.qty`) => `${qty} * 1.0 * ${l}.factor / 1000 * ${l}.unit_cost / 1000000`;
@@ -18,6 +19,8 @@ export function home(ctx: Ctx) {
     pendingAdjustments: one(`SELECT COUNT(*) AS v FROM adjustments WHERE status = 'pending'`),
     pendingCounts: one(`SELECT COUNT(*) AS v FROM counts WHERE status = 'submitted'`),
     draftOrders: one(`SELECT COUNT(*) AS v FROM purchase_orders WHERE status = 'draft'`),
+    pendingReceipts: one(`SELECT COUNT(*) AS v FROM pending_receipts WHERE status = 'pending'`),
+    sharedCodes: countSharedCodes(ctx),
     products: one('SELECT COUNT(*) AS v FROM products WHERE active = 1'),
     mySales: one(`SELECT COUNT(*) AS v FROM sales WHERE user_id = ? AND at >= ?`, ctx.user.id, dayStart(today())),
   };
@@ -29,8 +32,16 @@ export function home(ctx: Ctx) {
     receivables: one('SELECT SUM(amount) AS v FROM ledger WHERE customer_id IS NOT NULL'),
     payables: one('SELECT SUM(amount) AS v FROM ledger WHERE supplier_id IS NOT NULL'),
     dueSoon: one(`SELECT COUNT(*) AS v FROM payments WHERE status = 'pending' AND due_date IS NOT NULL AND due_date <= ?`, daysAgo(-7)),
-    review: db.all(`SELECT a.id, a.at, a.action, a.entity, a.entity_id, a.detail, u.name AS user FROM audit_log a LEFT JOIN users u ON u.id = a.user_id WHERE a.review = 1 ORDER BY a.id DESC LIMIT 8`),
+    review: db.all(`SELECT a.id, a.at, a.action, a.entity, a.entity_id, a.detail, u.name AS user FROM audit_log a LEFT JOIN users u ON u.id = a.user_id WHERE a.review = 1 AND a.reviewed_at IS NULL ORDER BY a.id DESC LIMIT 20`),
+    toReview: one('SELECT COUNT(*) AS v FROM audit_log WHERE review = 1 AND reviewed_at IS NULL'),
   };
+}
+
+/** The entry stays in the journal, with who looked at it. */
+export function markReviewed(ctx: Ctx, id: number) {
+  need(ctx, 'finance.view');
+  if (!ctx.db.run('UPDATE audit_log SET reviewed_at = ?, reviewed_by = ? WHERE id = ? AND review = 1 AND reviewed_at IS NULL', now(), ctx.user.id, id).changes) fail('Déjà vérifié.', 'done', 409);
+  return { ok: true };
 }
 
 export function report(ctx: Ctx, from: string, to: string) {

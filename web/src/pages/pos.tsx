@@ -2,21 +2,23 @@ import { Minus, PauseCircle, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { lineTotal, normalize } from '../../../shared/units.ts';
-import { addWaiting, isOffline, post, uid, useApi, useCustomers, useProducts, type Customer, type Product, type Row, type SaleInput } from '../api.ts';
+import { dropSale, isOffline, keepSale, post, SENDING, uid, useApi, useCustomers, useProducts, type Customer, type Product, type Row, type SaleInput } from '../api.ts';
+import { listPrice } from '../price.ts';
 import { Invoice, Ticket } from '../print.tsx';
-import { findByCode, searchProducts } from '../search.ts';
+import { codeOwners, searchProducts, sharedCode } from '../search.ts';
 import { dateTime, dt, Empty, Field, FormModal, Loading, Loc, METHODS, Modal, Num, Picker, qt, qu, useAction, useSession } from '../ui.tsx';
 import { CustomerForm } from './customers.tsx';
 
-export interface CartLine { key: string; productId: number | null; unitId: number | null; label: string; qty: number | null; /** Set only when someone typed a price. */ price: number | null }
+export interface CartLine { key: string; productId: number | null; unitId: number | null; label: string; qty: number | null; /** Set only when someone typed a price. */ price: number | null; /** Shelf the goods were taken from, when the seller says so. */ locationId?: number | null }
 
-/** Same rule as the server: professional price first, then the unit's own price, then the base price times the unit's size. */
-export function listPrice(p: Product, unitId: number | null, pro: boolean) {
-  const u = p.units.find(x => x.id === unitId);
-  if (!u) return pro && p.proPrice != null ? p.proPrice : p.price;
-  const scaled = (v: number) => Math.round((v * u.factor) / 1000);
-  if (pro) { if (u.proPrice != null) return u.proPrice; if (u.price == null && p.proPrice != null) return scaled(p.proPrice); }
-  return u.price ?? scaled(p.price);
+interface Basket { lines: CartLine[]; customerId: number | null; draftId: number | null }
+const EMPTY: Basket = { lines: [], customerId: null, draftId: null };
+/** The basket survives a reload, with its customer and the basket on hold it came from. */
+function savedBasket(): Basket {
+  // The page stopped while this sale was being sent. The sale is on the server or in the waiting list, so it must not be rung up again.
+  if (sessionStorage.getItem('sending')) return EMPTY;
+  const saved = JSON.parse(sessionStorage.getItem('cart') ?? 'null');
+  return Array.isArray(saved) ? { ...EMPTY, lines: saved } : saved ?? EMPTY;
 }
 
 export function Pos({ banner }: { banner: boolean }) {
@@ -27,9 +29,14 @@ export function Pos({ banner }: { banner: boolean }) {
   const { data: drafts } = useApi<Row[]>('/drafts');
   const { state } = useLocation();
   const navigate = useNavigate();
-  const [cart, setCart] = useState<CartLine[]>(() => JSON.parse(sessionStorage.getItem('cart') ?? '[]'));
-  const [customer, setCustomer] = useState<Customer | null>(null);
-  const [draftId, setDraftId] = useState<number | null>(null);
+  const [first] = useState(savedBasket);
+  const [cart, setCart] = useState(first.lines);
+  const [customerId, setCustomerId] = useState(first.customerId);
+  const [draftId, setDraftId] = useState(first.draftId);
+  const customer = customers?.find(c => c.id === customerId) ?? null;
+  const setCustomer = (c: Customer | null) => setCustomerId(c?.id ?? null);
+  /** One id for one basket, so paying again after a lost answer is the same sale. */
+  const saleId = useRef(uid());
   const [q, setQ] = useState('');
   const [at, setAt] = useState(0);
   const [view, setView] = useState<'find' | 'cart'>('find');
@@ -37,9 +44,12 @@ export function Pos({ banner }: { banner: boolean }) {
   const [done, setDone] = useState<{ sale: Row; change: number; invoice: boolean; offline: boolean } | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const { run, busy } = useAction();
-  useEffect(() => { sessionStorage.setItem('cart', JSON.stringify(cart)); }, [cart]);
+  useEffect(() => {
+    sessionStorage.setItem('cart', JSON.stringify({ lines: cart, customerId, draftId }));
+    if (!cart.length) { sessionStorage.removeItem('sending'); setDraftId(null); }
+  }, [cart, customerId, draftId]);
 
-  const load = (d: Row) => { setCart(d.cart); setCustomer(customers?.find(c => c.id === d.customer_id) ?? null); setDraftId(d.id); setModal(null); };
+  const load = (d: Row) => { setCart(d.cart); setCustomerId(d.customer_id); setDraftId(d.id); saleId.current = uid(); setModal(null); };
   useEffect(() => { if (state?.draft && customers) { load(state.draft); navigate('/vente', { replace: true, state: null }); } }, [state, customers]);
 
   const byId = useMemo(() => new Map(products?.map(p => [p.id, p])), [products]);
@@ -56,15 +66,16 @@ export function Pos({ banner }: { banner: boolean }) {
     });
   };
   const change = (key: string, patch: Partial<CartLine>) => setCart(c => c.map(l => (l.key === key ? { ...l, ...patch } : l)));
-  const reset = () => { setCart([]); setCustomer(null); setDraftId(null); setQ(''); setView('find'); };
+  const reset = () => { saleId.current = uid(); setCart([]); setCustomer(null); setDraftId(null); setQ(''); setView('find'); };
   const enter = () => {
-    const hit = products && findByCode(products, q);
+    const hits = products ? codeOwners(products, q) : [], hit = hits[0];
+    if (hits.length > 1) { toast(sharedCode(hits), true); search.current?.select(); return; }
     if (hit) { add(hit.product, hit.unitId); setQ(''); return; }
     if (/^\d{6,}$/.test(q.trim())) { toast(`Code-barres ${q.trim()} inconnu.`, true); search.current?.select(); return; }
     if (q.trim() && results[at]) { add(results[at]); search.current?.select(); }
   };
 
-  const ready = cart.length > 0 && cart.every(l => l.qty && priceOf(l) >= 0);
+  const ready = cart.length > 0 && (!customerId || !!customer) && cart.every(l => l.qty && priceOf(l) >= 0);
   const cashOpen = !!cash?.session;
   // A scanner types like a keyboard: send its characters to the search box wherever the focus is.
   useEffect(() => {
@@ -81,28 +92,35 @@ export function Pos({ banner }: { banner: boolean }) {
 
   if (!products) return <Loading error={error} />;
 
-  const saleLines = () => cart.map(l => ({ productId: l.productId, unitId: l.unitId, label: l.label, qty: l.qty!, unitPrice: priceOf(l) }));
+  const saleLines = () => cart.map(l => ({ productId: l.productId, unitId: l.unitId, label: l.label, qty: l.qty!, unitPrice: priceOf(l), locationId: l.locationId ?? null }));
   const paperLines = () => cart.map(l => { const p = l.productId ? byId.get(l.productId) : null; return { label: l.label, sku: p?.sku, unit_name: p ? p.units.find(u => u.id === l.unitId)?.name ?? p.baseUnit : 'pièce', qty: l.qty, unit_price: priceOf(l), vat_rate: p?.vatRate ?? settings.vatRate, total: lineTotal(l.qty!, priceOf(l)) }; });
 
   const finish = async (sale: SaleInput, grand: number, change: number) => {
     let number = '', offline = false;
+    const paid = sale.payments.reduce((a, p) => a + p.amount, 0);
+    const record = { sale, total: grand, at: new Date().toISOString(), userId: user.id, shop: settings.shopId };
+    // Kept on this device before it is sent: if the browser stops now, the sale is sent when it starts again.
+    const kept = await keepSale({ ...record, sendingUntil: Date.now() + SENDING }).then(() => true, () => false);
+    if (kept) sessionStorage.setItem('sending', sale.id);
+    const forget = async () => { sessionStorage.removeItem('sending'); await dropSale(sale.id).catch(() => {}); };
     try { number = (await post<{ number: string }>('/sales', sale)).number; } catch (e) {
-      if (!isOffline(e)) throw e;
-      // Same id: if the server did record it before the connection dropped, sending it again changes nothing.
-      const paid = sale.payments.reduce((a, p) => a + p.amount, 0);
-      if (customer && !can('credit.override') && customer.balance + grand - paid > customer.creditLimit && paid < grand) throw new Error('Le plafond de crédit de ce client serait dépassé.');
-      await addWaiting({ sale, total: grand, at: new Date().toISOString(), userId: user.id });
+      if (!isOffline(e)) { await forget(); throw e; }
+      if (customer && !can('credit.override') && customer.balance + grand - paid > customer.creditLimit && paid < grand) { await forget(); throw new Error('Le plafond de crédit de ce client serait dépassé.'); }
+      try { await keepSale(record); } catch {
+        // The basket stays on screen with the same id, so trying again cannot record it twice.
+        sessionStorage.removeItem('sending');
+        throw new Error("Vente non enregistrée : le serveur ne répond pas et cet appareil ne peut pas la garder (mémoire pleine ou bloquée). Réessayez quand le serveur répond, ou notez-la sur papier.");
+      }
       number = 'En attente';
       offline = true;
     }
-    const paid = sale.payments.reduce((a, p) => a + p.amount, 0);
+    if (!offline) await dropSale(sale.id).catch(() => {});
     setDone({ change, offline, invoice: sale.docType === 'invoice', sale: { id: sale.id, number, at: new Date().toISOString(), customer: customer?.name, customer_address: customer?.address, customer_tax_id: customer?.taxId, project: sale.project, lines: paperLines(), total: grand, stamp: grand - total, credit: grand - paid, payments: sale.payments } });
     setModal(null);
     reset();
   };
   const hold = (kind: 'hold' | 'quote') => run(async () => {
-    const { number } = await post<{ number: string }>('/drafts', { id: uid(), kind, customerId: customer?.id ?? null, total, cart });
-    if (draftId) await post(`/drafts/${draftId}/close`);
+    const { number } = await post<{ number: string }>('/drafts', { id: uid(), kind, customerId: customer?.id ?? null, total, cart, replaces: draftId });
     if (kind === 'quote') print(<Invoice title="Devis" shop={settings} sale={{ number, at: new Date().toISOString(), customer: customer?.name, customer_address: customer?.address, customer_tax_id: customer?.taxId, lines: paperLines(), vat: [], total, stamp: 0, credit: 0 }} />, 'a4');
     toast(kind === 'quote' ? `Devis ${number} enregistré` : 'Panier mis en attente');
     reset();
@@ -146,9 +164,10 @@ export function Pos({ banner }: { banner: boolean }) {
               <Num money label={`Prix de ${l.label}`} value={priceOf(l)} onChange={v => change(l.key, { price: v == null || v === list ? null : v })} />
               <span className="total">{dt(lineTotal(l.qty ?? 0, priceOf(l)), false)}</span>
             </div>
+            {p && p.stock.filter(s => s.qty > 0).length > 1 && <label className="from sub">Pris à <select aria-label={`Emplacement de ${l.label}`} value={l.locationId ?? ''} onChange={e => change(l.key, { locationId: Number(e.target.value) || null })}><option value="">Automatique, magasin d'abord</option>{p.stock.filter(s => s.qty > 0).map(s => <option key={s.locationId} value={s.locationId}>{s.code} ({qt(s.qty)})</option>)}</select></label>}
             {short && <span className="sub warn">Le stock enregistré est de {qu(p.qty, p.baseUnit)}. La vente reste possible.</span>}
             {p && priceOf(l) < list && <span className="sub">Prix normal : {dt(list)}</span>}
-          </li>; })}</ul> : <div style={{ flex: 1 }}><Empty title="Panier vide">Scannez un article ou touchez-le dans la liste.</Empty></div>}
+          </li>; })}<li><button className="link" style={{ justifySelf: 'start' }} onClick={reset}>Vider le panier</button></li></ul> : <div style={{ flex: 1 }}><Empty title="Panier vide">Scannez un article ou touchez-le dans la liste.</Empty></div>}
         <div className="cart-foot">
           <div className="cart-total"><span>Total TTC</span><b>{dt(total)}</b></div>
           {cash && !cashOpen ? <button className="primary" onClick={() => navigate('/caisse')}>Ouvrir ma caisse pour vendre</button> : <button className="primary" disabled={!ready} onClick={() => setModal('pay')}>Encaisser (F9)</button>}
@@ -158,7 +177,7 @@ export function Pos({ banner }: { banner: boolean }) {
       <div className="pos-switch"><button aria-pressed={view === 'find'} onClick={() => setView('find')}>Articles</button><button aria-pressed={view === 'cart'} onClick={() => setView('cart')}>Panier {cart.length > 0 && <span className="count">{cart.length}</span>} {dt(total)}</button></div>
     </div>
 
-    {modal === 'pay' && <Pay total={total} stamp={settings.stampDuty} customer={customer} onClose={() => setModal(null)} onPay={(b, grand, change) => finish({ id: uid(), customerId: customer?.id ?? null, offline: false, draftId, lines: saleLines(), ...b }, grand, change)} />}
+    {modal === 'pay' && <Pay total={total} stamp={settings.stampDuty} customer={customer} onClose={() => setModal(null)} onPay={(b, grand, change) => finish({ id: saleId.current, customerId: customer?.id ?? null, offline: false, draftId, lines: saleLines(), ...b }, grand, change)} />}
     {modal === 'misc' && <Misc onClose={() => setModal(null)} onAdd={(label, qty, price) => { setCart(c => [...c, { key: uid(), productId: null, unitId: null, label, qty, price }]); setModal(null); }} />}
     {modal === 'missed' && <Missed initial={q} onClose={() => setModal(null)} />}
     {modal === 'client' && <CustomerForm onClose={() => setModal(null)} />}

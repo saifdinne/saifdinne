@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { post, useApi, type Row } from '../api.ts';
-import { Badge, dateTime, Empty, Field, FormModal, Loading, Num, Page, Tabs, useAction, useSession } from '../ui.tsx';
+import { Badge, dateTime, Empty, Field, FormModal, Loading, LocationPicker, Num, Page, Tabs, useAction, useSession } from '../ui.tsx';
 
-export const ACTIONS: Record<string, string> = { create: 'Création', update: 'Modification', save: 'Enregistrement', import: 'Import', transfer: 'Déplacement', adjust: 'Écart signalé', approve: 'Validation', reject: 'Refus', approved: 'Approbation', cancelled: 'Annulation', receive: 'Réception', return: 'Retour', pay: 'Paiement fournisseur', payment: 'Paiement client', open: 'Ouverture', close: 'Fermeture', cleared: 'Paiement confirmé', bounced: 'Impayé', download: 'Téléchargement' };
+export const ACTIONS: Record<string, string> = { create: 'Création', update: 'Modification', save: 'Enregistrement', import: 'Import', transfer: 'Déplacement', adjust: 'Écart signalé', approve: 'Validation', reject: 'Refus', approved: 'Approbation', cancelled: 'Annulation', receive: 'Réception', submit: 'Envoi pour accord', return: 'Retour', pay: 'Paiement fournisseur', payment: 'Paiement client', open: 'Ouverture', close: 'Fermeture', cleared: 'Paiement confirmé', bounced: 'Impayé', download: 'Téléchargement' };
 const ENTITIES: Record<string, string> = { product: 'article', sale: 'vente', user: 'utilisateur', role: 'rôle', settings: 'réglages', cash: 'caisse', customer: 'client', supplier: 'fournisseur', order: 'commande', receipt: 'réception', adjustment: 'écart', count: 'inventaire', rack: 'rayon', site: 'site', expense: 'dépense', payment: 'paiement', backup: 'sauvegarde' };
 
 export function Admin() {
@@ -20,6 +20,7 @@ export function Admin() {
 function Shop({ data }: { data: Row }) {
   const { settings, reloadMe, toast } = useSession();
   const [f, setF] = useState(settings);
+  const { data: plan } = useApi('/layout');
   const { run, busy } = useAction();
   const bind = (k: 'shopName' | 'address' | 'phone' | 'taxId' | 'receiptFooter') => ({ value: f[k], onChange: (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value }) });
   return <><form onSubmit={e => { e.preventDefault(); run(async () => { await post('/settings', f); reloadMe(); toast('Réglages enregistrés'); }); }}><div className="cols">
@@ -27,6 +28,9 @@ function Shop({ data }: { data: Row }) {
     <section className="sheet"><header><h2>Règles</h2></header><div className="body grid">
       <Field label="Remise maximum sans accord (%)" hint="Au-delà, il faut l'autorisation"><input className="num" type="number" min={0} max={100} value={f.maxDiscount} onChange={e => setF({ ...f, maxDiscount: Number(e.target.value) })} /></Field>
       <Field label="Écart de stock sans accord" hint="Valeur au coût. 0 = tout est à valider"><Num money value={f.adjustmentLimit} onChange={v => setF({ ...f, adjustmentLimit: v ?? 0 })} /></Field>
+      <Field label="Sortie d'espèces sans accord" hint="Pour un remboursement ou une dépense. Au-delà, l'administrateur la fait"><Num money value={f.maxCashOut} onChange={v => setF({ ...f, maxCashOut: v ?? 0 })} /></Field>
+      <Field label="Écart de prix accepté à la réception (%)" hint="Par rapport à la commande. Au-delà, à valider"><input className="num" type="number" min={0} max={100} value={f.costTolerance} onChange={e => setF({ ...f, costTolerance: Number(e.target.value) })} /></Field>
+      <div className="field wide"><span>Où ranger les retours clients</span><label className="check"><input type="checkbox" checked={!f.returnLocationId} onChange={() => setF({ ...f, returnLocationId: null })} />À l'emplacement d'où l'article est parti</label><LocationPicker label="Emplacement des retours" locations={plan?.locations ?? []} value={f.returnLocationId} onChange={returnLocationId => setF({ ...f, returnLocationId })} /></div>
       <Field label="TVA par défaut (%)" hint="À confirmer avec votre comptable"><input className="num" type="number" min={0} max={100} value={f.vatRate} onChange={e => setF({ ...f, vatRate: Number(e.target.value) })} /></Field>
       <Field label="Timbre fiscal par facture" hint="À confirmer avec votre comptable"><Num money value={f.stampDuty} onChange={v => setF({ ...f, stampDuty: v ?? 0 })} /></Field></div></section>
   </div><div className="actions" style={{ margin: '18px 0' }}><button className="primary" disabled={busy}>Enregistrer les réglages</button></div></form>
@@ -64,6 +68,6 @@ function Journal() {
   const [before, setBefore] = useState<number[]>([]);
   const { data, error } = useApi<Row[]>(`/audit?before=${before.at(-1) ?? ''}`);
   if (!data) return <Loading error={error} />;
-  return <><div className="sheet scroll">{data.length ? <table><thead><tr><th>Date</th><th>Qui</th><th>Action</th><th>Détail</th></tr></thead><tbody>{data.map(a => { const x = JSON.parse(a.detail ?? '{}') ?? {}; return <tr key={a.id}><td className="nowrap">{dateTime(a.at)}</td><td>{a.user}</td><td>{ACTIONS[a.action] ?? a.action}, {ENTITIES[a.entity] ?? a.entity}{a.review === 1 && <> <Badge tone="warn">À vérifier</Badge></>}</td><td className="sub">{x.number ?? x.name ?? x.sku ?? x.code ?? ''} {x.flags?.join(' ')}</td></tr>; })}</tbody></table> : <Empty title="Aucune activité" />}</div>
+  return <><div className="sheet scroll">{data.length ? <table><thead><tr><th>Date</th><th>Qui</th><th>Action</th><th>Détail</th></tr></thead><tbody>{data.map(a => { const x = JSON.parse(a.detail ?? '{}') ?? {}; return <tr key={a.id}><td className="nowrap">{dateTime(a.at)}</td><td>{a.user}</td><td>{ACTIONS[a.action] ?? a.action}, {ENTITIES[a.entity] ?? a.entity}{a.review === 1 && <> <Badge tone={a.reviewed_at ? undefined : 'warn'}>{a.reviewed_at ? 'Vérifié' : 'À vérifier'}</Badge></>}</td><td className="sub">{x.number ?? x.name ?? x.sku ?? x.code ?? ''} {x.flags?.join(' ')}</td></tr>; })}</tbody></table> : <Empty title="Aucune activité" />}</div>
     <div className="actions">{before.length > 0 && <button onClick={() => setBefore(before.slice(0, -1))}>Plus récent</button>}{data.length === 100 && <button onClick={() => setBefore([...before, data.at(-1)!.id])}>Plus ancien</button>}</div></>;
 }
