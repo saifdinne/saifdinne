@@ -6,7 +6,7 @@ This is a first version. It has not been used in a real shop yet. Read [Before r
 
 ## Try it
 
-You need [Node.js](https://nodejs.org) 22.18 or later.
+You need [Node.js](https://nodejs.org) 22.18 or later. Check with `node -v`. After changing the Node.js version, delete the `node_modules` folder and run `npm install` again.
 
 ```
 npm install
