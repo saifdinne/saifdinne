@@ -7,3 +7,5 @@ data/
 *.log
 test-results/
 package/
+.venv/
+__pycache__/

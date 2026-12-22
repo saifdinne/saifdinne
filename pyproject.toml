@@ -1,0 +1,9 @@
+# Only installs the development tools: uv provides the exact Node.js version, and Rackwell itself stays a Node.js program.
+[project]
+name = "rackwell-tools"
+version = "0"
+requires-python = ">=3.10"
+dependencies = ["nodejs-wheel==24.*"]
+
+[tool.uv]
+package = false
