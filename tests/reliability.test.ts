@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import Database from 'better-sqlite3';
+import { Backups } from '../server/backup.ts';
+import { Db, today } from '../server/db.ts';
+import { migrations } from '../server/schema.ts';
+
+function folder(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'rackwell-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  return dir;
+}
+async function freePort() {
+  const s = createServer().listen(0, '127.0.0.1');
+  await once(s, 'listening');
+  const { port } = s.address() as AddressInfo;
+  s.close();
+  await once(s, 'close');
+  return port;
+}
+/** The real program, in its own process, so it can be killed. */
+async function start(t: TestContext, dir: string, port: number) {
+  const child = spawn(process.execPath, ['server/index.ts'], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', RACKWELL_DB: join(dir, 'rackwell.db'), RACKWELL_BACKUPS: '', RACKWELL_BACKUP_COPY: '' }, stdio: 'pipe' });
+  t.after(() => child.kill('SIGKILL'));
+  let out = '';
+  child.stdout.on('data', d => { out += d; });
+  child.stderr.on('data', d => { out += d; });
+  for (let i = 0; !out.includes('Rackwell est prêt'); i++) {
+    if (i > 200 || child.exitCode !== null) throw new Error(`Not started: ${out}`);
+    await new Promise(r => setTimeout(r, 50));
+  }
+  let cookie = '';
+  const post = async (path: string, body: object) => {
+    const r = await fetch(`http://127.0.0.1:${port}/api${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body) });
+    cookie = r.headers.get('set-cookie')?.split(';')[0] ?? cookie;
+    if (!r.ok) throw new Error(await r.text());
+    return r.json();
+  };
+  const kill = async () => { child.kill('SIGKILL'); if (child.exitCode === null && child.signalCode === null) await once(child, 'exit'); };
+  return { post, kill };
+}
+const account = { username: 'patron', password: 'motdepasse' };
+const sale = (id: string) => ({ id, docType: 'ticket', lines: [{ productId: 1, qty: 1000, unitPrice: 2000 }], payments: [{ method: 'cash', amount: 2000 }] });
+
+test('every confirmed sale survives when the program is killed in the middle of sales', async t => {
+  const dir = folder(t), port = await freePort();
+  let server = await start(t, dir, port);
+  await server.post('/setup', { ...account, name: 'Patron', shopName: 'Test' });
+  await server.post('/products', { name: 'Vis', baseUnit: 'pièce', price: 2000, vatRate: 19, minStock: 0, maxStock: 0, units: [], barcodes: [] });
+  await server.post('/cash/open', { opening: 0 });
+  const confirmed: string[] = [], sent: string[] = [];
+  for (let round = 0; round < 3; round++) {
+    let running = true;
+    const till = async (name: string) => {
+      for (let i = 0; running; i++) {
+        const id = `vente-${round}-${name}-${i}`;
+        sent.push(id);
+        try { await server.post('/sales', sale(id)); confirmed.push(id); } catch { return; }
+      }
+    };
+    const tills = ['a', 'b', 'c', 'd'].map(till);
+    await new Promise(r => setTimeout(r, 250));
+    await server.kill();
+    running = false;
+    await Promise.all(tills);
+    server = await start(t, dir, port);
+    await server.post('/login', account);
+  }
+  assert.ok(confirmed.length > 30, `only ${confirmed.length} sales`);
+  // The tills send again what they are not sure about. Nothing may be counted twice.
+  for (const id of new Set([...sent.filter(id => !confirmed.includes(id)), ...confirmed.slice(-5)])) await server.post('/sales', sale(id));
+  await server.kill();
+  const db = new Database(join(dir, 'rackwell.db'));
+  try {
+    assert.equal(db.pragma('integrity_check', { simple: true }), 'ok');
+    assert.deepEqual(db.prepare('SELECT id FROM sales ORDER BY id').pluck().all(), sent.toSorted());
+    assert.equal(db.prepare('SELECT SUM(qty) FROM stock').pluck().get(), -1000 * sent.length);
+    assert.equal(db.prepare('SELECT SUM(amount) FROM cash_movements').pluck().get(), 2000 * sent.length);
+  } finally { db.close(); }
+});
+
+test('a backup can be restored, and the replaced database is kept', async t => {
+  const dir = folder(t), file = join(dir, 'rackwell.db');
+  const restore = (name?: string) => spawnSync(process.execPath, ['server/restore.ts', ...(name ? [name] : [])], { env: { ...process.env, RACKWELL_DB: file, RACKWELL_BACKUPS: '' }, encoding: 'utf8' });
+  const db = new Db(file);
+  db.run(`INSERT INTO settings VALUES ('test', '"avant"')`);
+  await new Backups({ file, dir: join(dir, 'backups'), second: null }).run();
+  db.run(`UPDATE settings SET value = '"apres"' WHERE key = 'test'`);
+  const name = `rackwell-${today()}.db`;
+
+  assert.match(restore().stdout, new RegExp(name));
+  assert.match(restore(name).stderr, /Arrêtez-le/);
+  db.raw.close();
+  writeFileSync(join(dir, 'backups', 'abime.db'), 'pas une base de données'.repeat(500));
+  assert.match(restore('abime.db').stderr, /ne peut pas être utilisée/);
+  const value = (f: string) => { const d = new Db(f); try { return d.get('SELECT value FROM settings WHERE key = ?', 'test')!.value; } finally { d.raw.close(); } };
+  assert.equal(value(file), '"apres"');
+
+  const r = restore(name);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(value(file), '"avant"');
+  const old = readdirSync(dir).find(f => f.includes('remplacee') && !/-(wal|shm)$/.test(f))!;
+  assert.equal(value(join(dir, old)), '"apres"');
+});
+
+test('a failed backup is reported and leaves the previous one untouched', async t => {
+  const dir = folder(t), file = join(dir, 'rackwell.db'), second = join(dir, 'usb');
+  const db = new Db(file);
+  const backups = new Backups({ file, dir: join(dir, 'backups'), second });
+  await backups.run();
+  assert.match(backups.status.problems.join(), /autre disque/);
+  mkdirSync(second);
+  const target = await backups.run();
+  assert.deepEqual(backups.status.problems.filter(p => /autre disque/.test(p)), []);
+  assert.ok(existsSync(join(second, `rackwell-${today()}.db`)));
+  db.raw.close();
+
+  for (const end of ['-wal', '-shm']) rmSync(file + end, { force: true });
+  writeFileSync(file, 'abîmé'.repeat(2000));
+  await assert.rejects(backups.run());
+  assert.match(backups.status.problems.join(), /sauvegarde a échoué/);
+  const kept = new Database(target, { readonly: true });
+  assert.equal(kept.pragma('quick_check', { simple: true }), 'ok');
+  kept.close();
+});
+
+test('an update keeps the database from before it', t => {
+  const dir = folder(t), file = join(dir, 'rackwell.db');
+  const old = new Database(file);
+  old.exec(migrations[0]!);
+  old.pragma('user_version = 1');
+  old.exec(`INSERT INTO products (sku, name, search, base_unit, created_at) VALUES ('A1', 'Ancien', 'ancien', 'pièce', '2026-01-01')`);
+  old.close();
+  let saved = 0;
+  const db = new Db(file, (raw, version) => { saved = version; assert.equal(raw.pragma('user_version', { simple: true }), 1); });
+  assert.equal(saved, 1);
+  assert.equal(db.get('SELECT rev FROM product_changes')!.rev, 1);
+  assert.equal(db.raw.pragma('user_version', { simple: true }), migrations.length);
+  db.raw.close();
+  saved = 0;
+  new Db(file, () => { saved = 1; }).raw.close();
+  assert.equal(saved, 0);
+});

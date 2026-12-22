@@ -13,6 +13,7 @@ export function HomePage() {
     [d.noPrice, 'Articles sans prix de vente', '/articles?filtre=prix'], [d.dueSoon ?? 0, 'Traites à échéance sous 7 jours', '/rapports?onglet=cheques'],
   ] as [number, string, string][]).filter(([n]) => n > 0);
   return <Page title={`Bonjour ${user.name}`} actions={can('sales.sell') && <Link className="button primary" to="/vente">Ouvrir le comptoir</Link>}>
+    {d.backupProblems?.map((p: string) => <div key={p} className="notice bad" role="alert">{p}</div>)}
     {d.products === 0 && <div className="notice">Votre catalogue est vide. <Link to="/articles/import">Importez une liste depuis Excel</Link> ou <Link to="/articles/nouveau">créez un premier article</Link>.</div>}
     {today ? <div className="stats">
       <div><span>Ventes du jour</span><b>{dt(today.total)}</b></div><div><span>Tickets du jour</span><b>{today.n}</b></div>

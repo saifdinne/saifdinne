@@ -1,35 +1,43 @@
-import { mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { buildApp } from './app.ts';
-import { Db, today } from './db.ts';
+import { Backups, paths } from './backup.ts';
+import { Db, now } from './db.ts';
 
-const file = resolve(process.env.RACKWELL_DB ?? 'data/rackwell.db');
+const where = paths();
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? '0.0.0.0';
-const backups = resolve(process.env.RACKWELL_BACKUPS ?? join(file, '..', 'backups'));
-const KEEP = 30;
 
-const db = new Db(file);
+// An update can change the database. Keep the state from before it, so the update can be undone.
+const db = new Db(where.file, (raw, version) => {
+  mkdirSync(where.dir, { recursive: true });
+  raw.prepare('VACUUM INTO ?').run(join(where.dir, `avant-mise-a-jour-v${version}-${now().replace(/\D/g, '').slice(0, 14)}.db`));
+});
+const backups = new Backups(where);
+const app = buildApp(db, { backups });
 
-/** One file per day, the last 30 kept. Copying a live SQLite file by hand is not safe; this is. */
-async function backup() {
-  mkdirSync(backups, { recursive: true });
-  const target = join(backups, `rackwell-${today()}.db`);
-  await db.raw.backup(target);
-  const files = readdirSync(backups).filter(f => /^rackwell-\d{4}-\d\d-\d\d\.db$/.test(f)).sort();
-  for (const old of files.slice(0, -KEEP)) rmSync(join(backups, old));
-  return target;
+let closing = false;
+async function close(code: number) {
+  if (closing) return;
+  closing = true;
+  setTimeout(() => process.exit(code), 5000).unref();
+  await app.close();
+  db.raw.close();
+  process.exit(code);
 }
-const quietBackup = () => backup().catch(e => console.error('La sauvegarde a échoué :', e));
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => close(0));
 
-const app = buildApp(db, { backupFile: backup });
-await app.listen({ port, host });
-await quietBackup();
-setInterval(quietBackup, 3600_000).unref();
-
+try { await app.listen({ port, host }); } catch (e) {
+  if ((e as { code?: string }).code === 'EADDRINUSE') console.error(`Le port ${port} est déjà utilisé. Rackwell est peut-être déjà ouvert sur ce poste.`);
+  else console.error(now(), e);
+  process.exit(1);
+}
 console.log(`Rackwell est prêt : http://localhost:${port}`);
 if (host === '0.0.0.0') for (const list of Object.values(networkInterfaces())) for (const n of list ?? [])
   if (n.family === 'IPv4' && !n.internal) console.log(`  depuis un autre appareil du réseau : http://${n.address}:${port}`);
 
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, async () => { await app.close(); db.raw.close(); process.exit(0); });
+// Failures are logged and shown to the administrator by Backups itself.
+const backup = () => backups.run().catch(() => {});
+await backup();
+setInterval(backup, 3600_000).unref();
