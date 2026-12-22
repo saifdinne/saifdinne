@@ -35,6 +35,8 @@ $owner = (Get-CimInstance Win32_Process -Filter "ProcessId = $((Mine)[0].Id)" | 
 Check ($owner -eq 'S-1-5-19') 'runs without administrator rights'
 Check ((Invoke-RestMethod 'https://127.0.0.1:3443/api/health' -SkipCertificateCheck).version -eq $version) 'the https address for phones answers'
 Check ((Get-NetFirewallRule -Name Rackwell | Get-NetFirewallPortFilter).LocalPort -contains '3443') 'phones may reach it'
+# The program answers before its first backup is finished.
+for ($i = 0; $i -lt 30 -and -not (Get-ChildItem $usb -Filter 'rackwell-*.db'); $i++) { Start-Sleep 1 }
 Check (Get-ChildItem $usb -Filter 'rackwell-*.db') 'second copy written'
 
 Mine | Stop-Process -Force

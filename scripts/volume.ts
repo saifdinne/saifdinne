@@ -3,7 +3,7 @@
  *   node scripts/volume.ts          10,000 articles and one year of 200 sales a day (a few seconds, used by CI)
  *   node scripts/volume.ts 1825     the same with five years
  */
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { closeSync, fsyncSync, mkdtempSync, openSync, rmSync, statSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '../server/app.ts';
@@ -42,6 +42,11 @@ try {
     }
   });
   db.raw.pragma('synchronous = FULL');
+  // Everything above must be on the disk first, or the first sales wait for it.
+  db.raw.pragma('wal_checkpoint(TRUNCATE)');
+  const probe = openSync(join(dir, 'volume.db'), 'r+');
+  fsyncSync(probe);
+  closeSync(probe);
   const size = Math.round(statSync(join(dir, 'volume.db')).size / 1e6);
   console.log(`${PRODUCTS} articles, ${DAYS * SALES_PER_DAY} ventes, base de ${size} Mo`);
 
@@ -61,9 +66,18 @@ try {
     if (ms > limit) slow++;
     console.log(`${ms > limit ? 'LENT' : 'ok  '} ${label.padEnd(28)} ${ms.toFixed(1).padStart(8)} ms  (limite ${limit})  ${(bytes / 1024).toFixed(0)} Ko`);
   }
+  /** What the disk alone takes to keep a small write. A sale waits for it, and shared machines differ a lot. */
+  function diskTime() {
+    const file = openSync(join(dir, 'disk'), 'w'), times: number[] = [];
+    for (let i = 0; i < 7; i++) { const t = performance.now(); writeSync(file, Buffer.alloc(32_768)); fsyncSync(file); times.push(performance.now() - t); }
+    closeSync(file);
+    return times.sort((a, b) => a - b)[3]!;
+  }
   await app.inject({ method: 'POST', url: '/api/cash/open', payload: { opening: 0 }, headers: { cookie } });
   let op = 0;
-  await time('vente', 50, '/sales', () => ({ id: `volume-op-${++op}`, docType: 'ticket', customerId: null, lines: [{ productId: 1 + op, qty: 1000, unitPrice: 2000 }], payments: [{ method: 'cash', amount: 2000 }] }));
+  const disk = diskTime();
+  console.log(`     disque seul ${disk.toFixed(1)} ms`);
+  await time('vente', Math.round(50 + 2 * disk), '/sales', () => ({ id: `volume-op-${++op}`, docType: 'ticket', customerId: null, lines: [{ productId: 1 + op, qty: 1000, unitPrice: 2000 }], payments: [{ method: 'cash', amount: 2000 }] }));
   await time('tous les articles', 600, '/products');
   const tag: string = (await app.inject({ url: '/api/products/changes', headers: { cookie } })).json().tag;
   await time('articles modifiés', 20, `/products/changes?since=${tag.replace(/\d+$/, (n: string) => String(Number(n) - 5))}`);

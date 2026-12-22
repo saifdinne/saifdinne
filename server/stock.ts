@@ -1,5 +1,5 @@
 import { costValue } from '../shared/units.ts';
-import { audit, can, fail, need, now, once, settings, type Ctx } from './db.ts';
+import { audit, can, fail, need, now, once, settings, when, type Ctx } from './db.ts';
 
 export interface Move { productId: number; locationId: number; qty: number; type: string; ref?: string | null; note?: string; unitCost?: number }
 
@@ -7,10 +7,18 @@ export interface Move { productId: number; locationId: number; qty: number; type
 export function move(ctx: Ctx, m: Move) {
   if (m.qty === 0) return;
   const p = ctx.db.get('SELECT avg_cost FROM products WHERE id = ?', m.productId) ?? fail('Article introuvable.', 'not_found', 404);
-  if (!ctx.db.get('SELECT 1 FROM locations WHERE id = ?', m.locationId)) fail('Emplacement introuvable.', 'not_found', 404);
+  // Goods never arrive on a shelf that was removed: the plan would not show them.
+  if (m.qty > 0) place(ctx, m.locationId);
   ctx.db.run('INSERT INTO stock_movements (at, product_id, location_id, qty, type, ref, unit_cost, user_id, note) VALUES (?,?,?,?,?,?,?,?,?)',
-    now(), m.productId, m.locationId, m.qty, m.type, m.ref ?? null, m.unitCost ?? p.avg_cost, ctx.user.id, m.note ?? '');
+    when(ctx), m.productId, m.locationId, m.qty, m.type, m.ref ?? null, m.unitCost ?? p.avg_cost, ctx.user.id, m.note ?? '');
 }
+
+/** Refuses a location that does not exist, or no longer does. */
+export function place(ctx: Ctx, id: number) {
+  const l = ctx.db.get('SELECT code, active FROM locations WHERE id = ?', id) ?? fail('Emplacement introuvable.', 'not_found', 404);
+  if (!l.active) fail(`L'emplacement ${l.code} a été supprimé du plan. Choisissez-en un autre.`, 'place_gone', 409);
+}
+export const isPlace = (ctx: Ctx, id: number) => !!ctx.db.get('SELECT 1 FROM locations WHERE id = ? AND active = 1', id);
 
 export const stockAt = (ctx: Ctx, productId: number, locationId: number) =>
   ctx.db.get<{ qty: number }>('SELECT qty FROM stock WHERE product_id = ? AND location_id = ?', productId, locationId)?.qty ?? 0;
@@ -21,8 +29,10 @@ export const totalStock = (ctx: Ctx, productId: number) =>
  * Chooses where a sold quantity leaves from: the shop first, then the
  * warehouse. If the record is short, the rest goes negative at the usual
  * place, because the goods are physically leaving anyway.
+ * `from` is the shelf the seller says the goods came from.
  */
-export function allocate(ctx: Ctx, productId: number, qty: number): { locationId: number; qty: number }[] {
+export function allocate(ctx: Ctx, productId: number, qty: number, from?: number | null): { locationId: number; qty: number }[] {
+  if (from) return [{ locationId: from, qty }];
   const places = ctx.db.all(`SELECT s.location_id, s.qty FROM stock s JOIN locations l ON l.id = s.location_id JOIN sites t ON t.id = l.site_id
     WHERE s.product_id = ? AND s.qty > 0 ORDER BY t.kind = 'shop' DESC, s.qty DESC`, productId);
   const out: { locationId: number; qty: number }[] = [];
@@ -34,7 +44,7 @@ export function allocate(ctx: Ctx, productId: number, qty: number): { locationId
     left -= take;
   }
   if (left > 0) {
-    const home = ctx.db.get('SELECT default_location_id AS id FROM products WHERE id = ?', productId)?.id ?? out[0]?.locationId ?? 1;
+    const home = ctx.db.get('SELECT l.id FROM products p JOIN locations l ON l.id = p.default_location_id AND l.active = 1 WHERE p.id = ?', productId)?.id ?? out[0]?.locationId ?? 1;
     const same = out.find(o => o.locationId === home);
     if (same) same.qty += left; else out.push({ locationId: home, qty: left });
   }
@@ -60,6 +70,7 @@ export function adjust(ctx: Ctx, input: { id: string; productId: number; locatio
   return once(ctx, input.id, 'adjust', () => {
     if (!input.qty) fail('Indiquez une quantité.');
     const p = ctx.db.get('SELECT avg_cost FROM products WHERE id = ?', input.productId) ?? fail('Article introuvable.', 'not_found', 404);
+    if (input.qty > 0) place(ctx, input.locationId);
     const value = Math.abs(costValue(input.qty, p.avg_cost));
     // An unknown cost never counts as "below the limit".
     const direct = can(ctx, 'stock.approve') || (p.avg_cost > 0 && value <= settings(ctx.db).adjustmentLimit);
@@ -86,6 +97,7 @@ export function decideAdjustment(ctx: Ctx, id: number, approve: boolean) {
 export function openCount(ctx: Ctx, locationId: number) {
   need(ctx, 'stock.count');
   return ctx.db.tx(() => {
+    place(ctx, locationId);
     const open = ctx.db.get(`SELECT id FROM counts WHERE location_id = ? AND status IN ('open','submitted')`, locationId);
     if (open) fail('Un comptage est déjà en cours pour cet emplacement.', 'busy', 409);
     return { id: ctx.db.insert(`INSERT INTO counts (at, location_id, status, user_id) VALUES (?,?,'open',?)`, now(), locationId, ctx.user.id) };
@@ -171,8 +183,10 @@ export function saveRack(ctx: Ctx, r: RackInput) {
       if (!db.get('SELECT 1 FROM locations WHERE rack_id = ? AND bay = ? AND level = ?', id, b, n))
         db.run('INSERT INTO locations (site_id, code, rack_id, bay, level) VALUES (?,?,?,?,?)', r.siteId, locationCode(code, b, n), id, b, n);
     }
+    // An article must not keep a removed shelf as its usual place. Someone chooses a new one at the next delivery.
+    const homeless = db.run('UPDATE products SET default_location_id = NULL WHERE default_location_id IN (SELECT id FROM locations WHERE rack_id = ? AND active = 0)', id).changes;
     audit(ctx, old ? 'update' : 'create', 'rack', id, { code });
-    return { id };
+    return { id, homeless };
   });
 }
 export function saveSite(ctx: Ctx, s: { id: number; name: string; width: number; depth: number }) {

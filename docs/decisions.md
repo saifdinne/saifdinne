@@ -27,7 +27,7 @@ The server runs each id once and returns the same answer afterwards. This covers
 
 ## 6. Rules broken offline are recorded, not refused
 
-A discount or credit limit may be exceeded in a sale made while the server was away. The goods are already gone, so the sale is saved and marked for the administrator to review.
+A discount or credit limit may be exceeded, or a basket on hold sold twice, in a sale made while the server was away. The goods are already gone, so the sale is saved and marked for the administrator to review.
 
 ## 7. One database per business
 
@@ -97,3 +97,33 @@ A phone asks for a document, and a browser window on the PC that has the printer
 *Cost:* that window must stay open and signed in. Requests are kept in memory only, because a sale can always be printed again.
 *Not chosen:* sending commands straight to a receipt printer. It needs no window, but it depends on the model and does not help with A4 invoices.
 *Revisit when:* the shop has its printers, if the window proves unreliable.
+
+## 14. A sale is on the device before it is on its way
+
+**Status:** 14 to 19 were made by Claude on 2026-12-22 after a review of the program, to be confirmed by saif.
+
+The counter writes each sale to the storage of the browser, one record per sale, before sending it, and erases that record once the server has answered. A lost answer, a closed tab or a browser that stops cannot lose it. Two tabs cannot overwrite each other, because no list is shared.
+
+The device sends the *age* of an offline sale, not its hour, because the clock of a phone can be wrong. Money goes to the till that was open at that moment. If that till is already closed, its expected amount is corrected: the money was in the drawer when it was counted. The document number still follows the order of arrival, and an invoice carries the date of its number.
+
+## 15. Papers keep the details of their day
+
+A sale points to a stored copy of the names and addresses of the shop and of the customer. Sales made before this existed received the details known on the day of the update, and their page says so, because the original ones cannot be recovered.
+
+## 16. One code, one meaning
+
+References and barcodes share one space: a code belongs to one article and one unit. Capitals and the leading zero of 12-digit codes do not make a difference. Conflicts already saved are listed on the home page, and the counter refuses to scan them rather than choosing.
+
+## 17. A delivery that differs from its order waits
+
+The goods are at the door, so refusing the form would only push people to type a false number. The delivery is kept as it was received, and changes neither stock nor debt until someone approves it.
+
+## 18. Payments on account settle the oldest sale first
+
+This tells which credit sales have been paid, and so what may be refunded in cash. It is worked out from the account, not stored. A cheque counts once it is cleared.
+
+*Not chosen:* asking the cashier which invoices each payment is for. It is slower at the counter, and customers rarely say.
+
+## 19. Goods never arrive on a removed shelf
+
+All stock changes pass through one function, which refuses it. Removing a shelf also clears it as the usual place of articles, so that someone chooses a new one.

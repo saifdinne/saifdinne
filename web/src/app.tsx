@@ -2,7 +2,7 @@ import { BarChart3, Boxes, ClipboardList, Home, LogOut, Map as MapIcon, Menu, Pr
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import type { Permission } from '../../shared/permissions.ts';
-import { fetchMe, isOffline, loadWaiting, post, sendWaiting, useOnline, useWaiting, type Me } from './api.ts';
+import { fetchMe, isOffline, isOwn, loadWaiting, post, sendWaiting, useOnline, useWaiting, type Me } from './api.ts';
 import { Admin } from './pages/admin.tsx';
 import { Cash } from './pages/cash.tsx';
 import { Customers, CustomerPage } from './pages/customers.tsx';
@@ -41,6 +41,8 @@ export function App() {
   useEffect(() => {
     load();
     loadWaiting();
+    // Asks the browser not to erase the waiting sales when the disk is nearly full.
+    navigator.storage?.persist?.().catch(() => {});
     const out = () => { localStorage.removeItem('me'); setMe(m => (m ? { ...m, user: null } : m)); };
     window.addEventListener('rackwell:login', out);
     return () => window.removeEventListener('rackwell:login', out);
@@ -73,7 +75,7 @@ function Gate({ setup, onDone }: { setup?: boolean; onDone: () => void }) {
 }
 
 function Shell({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
-  const user = me.user!;
+  const user = me.user!, shop = me.settings!.shopId;
   const [toasts, setToasts] = useState<{ id: number; text: string; bad?: boolean }[]>([]);
   const [paper, setPaper] = useState<{ node: ReactNode; page: string; done: () => void } | null>(null);
   const [menu, setMenu] = useState(false);
@@ -107,13 +109,13 @@ function Shell({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   }, [paper]);
   useEffect(() => {
     if (!waiting.length && online) return;
-    const tick = () => (waiting.some(w => w.userId === user.id) ? sendWaiting(user.id) : fetchMe().catch(() => {}));
+    const tick = () => (waiting.some(w => isOwn(w, user.id, shop)) ? sendWaiting(user.id, shop) : fetchMe().catch(() => {}));
     const t = setInterval(tick, 8000);
     return () => clearInterval(t);
-  }, [waiting, online, user.id]);
+  }, [waiting, online, user.id, shop]);
 
   const items = NAV.filter(([, , , p]) => !p || session.can(p));
-  const mine = waiting.filter(w => w.userId === user.id);
+  const mine = waiting.filter(w => isOwn(w, user.id, shop));
   return <SessionContext.Provider value={session}>
     <div className="shell">
       <div className="menu-button"><button aria-label="Menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Menu /></button>{items.find(([to]) => (to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)))?.[1] ?? 'Rackwell'}</div>

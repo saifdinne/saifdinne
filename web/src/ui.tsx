@@ -5,7 +5,7 @@ import type { Permission } from '../../shared/permissions.ts';
 import { formatMoney, formatQty, formatQtyUnit, normalize, parseMilli } from '../../shared/units.ts';
 import { touch, type Me, type Product, type Settings } from './api.ts';
 import { ScanButton, type Scanned } from './scan.tsx';
-import { findByCode, searchProducts } from './search.ts';
+import { codeOwners, readCode, searchProducts, sharedCode } from './search.ts';
 
 export { formatMoney as dt, formatQty as qt, formatQtyUnit as qu };
 
@@ -85,7 +85,7 @@ export const Badge = ({ tone, children }: { tone?: 'good' | 'warn' | 'bad'; chil
 export function Empty({ title, children }: { title: string; children?: ReactNode }) { return <div className="empty"><strong>{title}</strong>{children && <p>{children}</p>}</div>; }
 export function Loading({ error }: { error?: string }) { return error ? <div className="notice bad">{error}</div> : <div className="loading" role="status">Chargement…</div>; }
 
-export function Picker<T>({ items, render, onPick, placeholder, autoFocus, label }: { items: (q: string) => T[]; render: (t: T) => ReactNode; onPick: (t: T, q: string) => void; placeholder: string; autoFocus?: boolean; label?: string }) {
+export function Picker<T>({ items, render, onPick, placeholder, autoFocus, label, none }: { /** Shown when the list is empty. */ none?: (q: string) => string; items: (q: string) => T[]; render: (t: T) => ReactNode; onPick: (t: T, q: string) => void; placeholder: string; autoFocus?: boolean; label?: string }) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(0);
@@ -101,16 +101,25 @@ export function Picker<T>({ items, render, onPick, placeholder, autoFocus, label
         else if (e.key === 'Escape' && open) { e.stopPropagation(); e.preventDefault(); setOpen(false); }
       }} />
     {open && <ul role="listbox">{list.map((t, i) => <li key={i} role="option" aria-selected={i === at} tabIndex={-1} onMouseDown={e => e.preventDefault()} onClick={() => pick(t)}>{render(t)}</li>)}
-      {!list.length && <li className="none">Aucun résultat</li>}</ul>}
+      {!list.length && <li className="none">{none?.(q) ?? 'Aucun résultat'}</li>}</ul>}
   </div>;
 }
 export function ProductPicker({ products, onPick, autoFocus, placeholder = 'Nom, référence ou code-barres' }: { products: Product[]; onPick: (p: Product, unitId: number | null) => void; autoFocus?: boolean; placeholder?: string }) {
   const scan = (code: string): Scanned => {
-    const hit = findByCode(products, code);
-    if (hit) onPick(hit.product, hit.unitId);
-    return hit ? { ok: true, text: hit.product.name, done: true } : { ok: false, text: `Code ${code} inconnu.` };
+    const r = readCode(products, code);
+    if (!r.hit) return { ok: false, text: r.problem };
+    onPick(r.hit.product, r.hit.unitId);
+    return { ok: true, text: r.hit.product.name, done: true };
   };
-  return <div className="with-scan"><Picker autoFocus={autoFocus && !touch} placeholder={placeholder} items={q => searchProducts(products, q, 30)} onPick={(p, q) => { const hit = findByCode(products, q); onPick(hit?.product ?? p, hit?.unitId ?? null); }}
+  // A scanner presses Enter at once, which takes the first line: so an exact code comes first, and a shared one gives no line at all.
+  const items = (q: string) => {
+    const hits = codeOwners(products, q);
+    if (hits.length > 1) return [];
+    const list = searchProducts(products, q, 30), exact = hits[0]?.product;
+    return exact ? [exact, ...list.filter(p => p !== exact)] : list;
+  };
+  return <div className="with-scan"><Picker autoFocus={autoFocus && !touch} placeholder={placeholder} items={items} none={q => { const hits = codeOwners(products, q); return hits.length > 1 ? sharedCode(hits) : 'Aucun résultat'; }}
+    onPick={(p, q) => { const hits = codeOwners(products, q); onPick(p, hits.length === 1 && hits[0]!.product === p ? hits[0]!.unitId : null); }}
     render={p => <><b>{p.name}</b><span className="sub">{p.sku} · {formatQtyUnit(p.qty, p.baseUnit)}</span></>} /><ScanButton small label="Scanner un article" onCode={scan} /></div>;
 }
 export function LocationPicker({ locations, value, onChange, label = 'Emplacement' }: { locations: { id: number; code: string }[]; value: number | null; onChange: (id: number) => void; label?: string }) {

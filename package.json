@@ -15,8 +15,8 @@
     "restore": "node server/restore.ts",
     "demo": "node server/demo.ts",
     "demo:phones": "node server/demo.ts --phones",
-    "test": "node --test \"tests/*.test.ts\"",
-    "test:e2e": "node --test \"tests/e2e/*.test.ts\"",
+    "test": "node --test --test-timeout=60000 \"tests/*.test.ts\"",
+    "test:e2e": "node --test --test-timeout=120000 \"tests/e2e/*.test.ts\"",
     "lint": "oxlint --deny-warnings",
     "typecheck": "tsc --noEmit",
     "volume": "node scripts/volume.ts"

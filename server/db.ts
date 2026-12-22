@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { ALL_PERMISSIONS, EMPLOYEE_PERMISSIONS } from '../shared/permissions.ts';
@@ -34,6 +35,10 @@ export class Db {
       this.run('INSERT INTO roles (name, permissions, locked) VALUES (?, ?, 1)', 'Administrateur', JSON.stringify(ALL_PERMISSIONS));
       this.run('INSERT INTO roles (name, permissions) VALUES (?, ?)', 'Employé', JSON.stringify(EMPLOYEE_PERMISSIONS));
     }
+    // A permission added by an update belongs to the administrator from the start.
+    this.run('UPDATE roles SET permissions = ? WHERE locked = 1', JSON.stringify(ALL_PERMISSIONS));
+    // Tells this shop from another one (or the demo) opened at the same address, so a waiting sale never lands in the wrong database.
+    this.run(`INSERT OR IGNORE INTO settings VALUES ('shopId', ?)`, JSON.stringify(randomUUID()));
   }
 
   private stmt(sql: string) {
@@ -69,8 +74,10 @@ export const LOCAL_DAY = (col: string) => `date(${col}, '+1 hour')`;
 export const dayStart = (day: string, plusDays = 0) => new Date(Date.parse(day) - 3600_000 + plusDays * 864e5).toISOString();
 export const today = () => new Date(clock.now() + 3600_000).toISOString().slice(0, 10);
 
-export interface Ctx { db: Db; user: { id: number; name: string; permissions: Set<string> } }
+/** `at` is set for something that happened earlier, such as a sale made while the server was off. */
+export interface Ctx { db: Db; at?: string; user: { id: number; name: string; permissions: Set<string> } }
 
+export const when = (ctx: Ctx) => ctx.at ?? now();
 export const can = (ctx: Ctx, permission: string) => ctx.user.permissions.has(permission);
 export const need = (ctx: Ctx, permission: string) => {
   if (!can(ctx, permission)) fail("Vous n'avez pas l'autorisation pour cette action.", 'forbidden', 403);
@@ -89,24 +96,34 @@ export function nextNumber(db: Db, prefix: string) {
 
 /**
  * Runs an operation once per client-generated id. A repeated request (double
- * click, retry after a lost connection) returns the first result.
+ * click, retry after a lost connection) returns the first result. With a
+ * `digest`, the same id with another content is refused instead of ignored.
  */
-export function once<T>(ctx: Ctx, id: string, kind: string, fn: () => T): T {
+export function once<T>(ctx: Ctx, id: string, kind: string, fn: () => T, digest: string | null = null): T {
   return ctx.db.tx(() => {
-    const seen = ctx.db.get('SELECT kind, result FROM operations WHERE id = ?', id);
+    const seen = ctx.db.get('SELECT kind, result, digest FROM operations WHERE id = ?', id);
     if (seen) {
       if (seen.kind !== kind) fail('Identifiant déjà utilisé.', 'duplicate', 409);
-      return JSON.parse(seen.result) as T;
+      const result = JSON.parse(seen.result);
+      if (digest && seen.digest && digest !== seen.digest) fail(`Déjà enregistré sous le numéro ${result.number}, avec un autre contenu. Vérifiez dans « Ventes » avant de recommencer.`, 'changed', 409);
+      return result as T;
     }
     const result = fn();
-    ctx.db.run('INSERT INTO operations VALUES (?,?,?,?)', id, kind, JSON.stringify(result ?? null), now());
+    ctx.db.run('INSERT INTO operations (id, kind, result, at, digest) VALUES (?,?,?,?,?)', id, kind, JSON.stringify(result ?? null), now(), digest);
     return result;
   });
 }
 
 export const DEFAULT_SETTINGS = {
+  shopId: '',
   shopName: 'Ma quincaillerie', address: '', phone: '', taxId: '', receiptFooter: 'Merci de votre visite',
   stampDuty: 0, maxDiscount: 0, adjustmentLimit: 0, vatRate: 19,
+  /** Largest cash refund or expense without 'cash.withdraw'. */
+  maxCashOut: 100_000,
+  /** Percentage by which a delivered price may differ from the order without approval. */
+  costTolerance: 5,
+  /** Where returned goods go. Null: back to the shelves they were sold from. */
+  returnLocationId: null as number | null,
 };
 export type Settings = typeof DEFAULT_SETTINGS;
 export function settings(db: Db): Settings {

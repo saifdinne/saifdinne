@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { codeKey, sameCodes } from '../shared/codes.ts';
 import { normalize, parseMilli } from '../shared/units.ts';
 import { audit, can, fail, need, now, settings, type Ctx, type Row } from './db.ts';
-import { move } from './stock.ts';
+import { move, place } from './stock.ts';
 
 export interface UnitInput { id?: number; name: string; factor: number; price: number | null; proPrice: number | null }
 export interface ProductInput {
@@ -51,6 +52,20 @@ function categoryId(ctx: Ctx, name: string) {
   return ctx.db.get('SELECT id FROM categories WHERE name = ?', name.trim())?.id ?? ctx.db.insert('INSERT INTO categories (name) VALUES (?)', name.trim());
 }
 
+/** The other article that already answers to this code, as a reference or as a barcode. */
+function codeOwner(ctx: Ctx, code: string, productId: number) {
+  const [a, b] = sameCodes(code);
+  return ctx.db.get<{ name: string; active: number }>(`SELECT name, active FROM products WHERE sku IN (?,?) AND id <> ?
+    UNION ALL SELECT p.name, p.active FROM barcodes b JOIN products p ON p.id = b.product_id WHERE b.code COLLATE NOCASE IN (?,?) AND p.id <> ? LIMIT 1`, a, b, productId, a, b, productId);
+}
+/** Codes shared by two articles, or by two units of one article, saved before this was refused. */
+export const countSharedCodes = (ctx: Ctx) => ctx.db.get<{ v: number }>(`SELECT
+  (SELECT COUNT(*) FROM barcodes b JOIN products p ON p.sku = b.code JOIN products q ON q.id = b.product_id WHERE p.active = 1 AND q.active = 1 AND (p.id <> q.id OR b.unit_id IS NOT NULL))
+  + (SELECT COUNT(*) FROM barcodes a JOIN barcodes b ON b.code = '0' || a.code JOIN products p ON p.id = a.product_id JOIN products q ON q.id = b.product_id
+      WHERE length(a.code) = 12 AND a.code NOT GLOB '*[^0-9]*' AND p.active = 1 AND q.active = 1 AND (p.id <> q.id OR a.unit_id IS NOT b.unit_id))
+  + (SELECT COUNT(*) FROM barcodes a JOIN barcodes b ON b.code COLLATE NOCASE = a.code AND b.code > a.code JOIN products p ON p.id = a.product_id JOIN products q ON q.id = b.product_id
+      WHERE p.active = 1 AND q.active = 1 AND (p.id <> q.id OR a.unit_id IS NOT b.unit_id)) AS v`)!.v;
+
 export function saveProduct(ctx: Ctx, input: ProductInput) {
   need(ctx, 'products.write');
   const { db } = ctx;
@@ -62,12 +77,20 @@ export function saveProduct(ctx: Ctx, input: ProductInput) {
     const proPrice = mayPrice ? input.proPrice : old?.pro_price ?? null;
     const sku = input.sku?.trim() || old?.sku || nextSku(ctx);
     if (db.get('SELECT 1 FROM products WHERE sku = ? AND id <> ?', sku, input.id ?? 0)) fail(`La référence ${sku} existe déjà.`, 'duplicate', 409);
+    let id = input.id as number;
+    // Codes that were already there are not checked again, so an old conflict does not block a price change. The counter refuses to scan them.
+    const before = new Set(old ? [old.sku, ...db.all('SELECT code FROM barcodes WHERE product_id = ?', old.id).map(b => b.code)] : []);
+    const free = (code: string, what: string) => {
+      const other = before.has(code) ? undefined : codeOwner(ctx, code, id ?? 0);
+      if (other) fail(`${what} ${code} appartient déjà à « ${other.name} »${other.active ? '' : ', un article inactif'}.`, 'duplicate', 409);
+    };
+    free(sku, 'Le code');
+    if (input.defaultLocationId && input.defaultLocationId !== old?.default_location_id) place(ctx, input.defaultLocationId);
     if (old && old.base_unit !== input.baseUnit && db.get('SELECT 1 FROM stock_movements WHERE product_id = ?', old.id))
       fail("L'unité de base ne change plus une fois que l'article a des mouvements. Créez un nouvel article.");
     const search = normalize([sku, input.name, input.brand, input.category, input.specs, input.synonyms].join(' '));
     const values = [sku, input.name.trim(), categoryId(ctx, input.category), input.brand.trim(), input.specs.trim(), input.synonyms.trim(), search,
       input.baseUnit, price, proPrice, input.vatRate, input.minStock, input.maxStock, input.defaultLocationId, input.active ? 1 : 0];
-    let id = input.id as number;
     if (old) db.run(`UPDATE products SET sku=?, name=?, category_id=?, brand=?, specs=?, synonyms=?, search=?, base_unit=?, price=?, pro_price=?, vat_rate=?,
       min_stock=?, max_stock=?, default_location_id=?, active=? WHERE id=?`, ...values, id);
     else id = db.insert(`INSERT INTO products (sku, name, category_id, brand, specs, synonyms, search, base_unit, price, pro_price, vat_rate, min_stock, max_stock,
@@ -93,13 +116,20 @@ export function saveProduct(ctx: Ctx, input: ProductInput) {
     for (const e of existing) if (!keep.has(e.id)) db.run('UPDATE product_units SET active = 0 WHERE id = ?', e.id);
 
     db.run('DELETE FROM barcodes WHERE product_id = ?', id);
+    // The reference always means one base unit.
+    const units = new Map<string, number | null>([[codeKey(sku), null]]), codes = new Set<string>();
     for (const b of input.barcodes) {
-      const code = b.code.trim();
+      const code = b.code.trim(), key = codeKey(code);
       if (!code) continue;
-      const other = db.get('SELECT p.name FROM barcodes b JOIN products p ON p.id = b.product_id WHERE b.code = ?', code);
-      if (other) fail(`Le code-barres ${code} appartient déjà à « ${other.name} ».`, 'duplicate', 409);
-      const unitId = b.unitName ? db.get('SELECT id FROM product_units WHERE product_id = ? AND name = ? AND active = 1', id, b.unitName)?.id : b.unitId;
-      db.run('INSERT INTO barcodes VALUES (?,?,?)', code, id, unitId && keep.has(unitId) ? unitId : null);
+      free(code, 'Le code-barres');
+      const unitId: number | null = (b.unitName ? db.get('SELECT id FROM product_units WHERE product_id = ? AND name = ? AND active = 1', id, b.unitName)?.id ?? -1 : b.unitId) ?? null;
+      // Without this, the code of a removed box would sell one piece.
+      if (unitId && !keep.has(unitId)) fail(`Le code-barres ${code} désigne une unité qui n'existe plus. Choisissez son unité ou retirez-le.`);
+      if (units.has(key) && units.get(key) !== unitId) fail(`Le code ${code} désigne déjà une autre unité de cet article.`, 'duplicate', 409);
+      units.set(key, unitId);
+      if (codes.has(key)) continue;
+      codes.add(key);
+      db.run('INSERT INTO barcodes VALUES (?,?,?)', code, id, unitId);
     }
     audit(ctx, old ? 'update' : 'create', 'product', id, { sku, name: input.name });
     return { id, sku };
@@ -110,7 +140,7 @@ function nextSku(ctx: Ctx) {
   for (;;) {
     const { value } = ctx.db.get(`INSERT INTO counters VALUES ('sku', 1) ON CONFLICT (key) DO UPDATE SET value = value + 1 RETURNING value`)!;
     const sku = `A${String(value).padStart(5, '0')}`;
-    if (!ctx.db.get('SELECT 1 FROM products WHERE sku = ?', sku)) return sku;
+    if (!codeOwner(ctx, sku, 0)) return sku;
   }
 }
 function logPrice(ctx: Ctx, productId: number, field: string, before: number | null, after: number | null) {
@@ -192,7 +222,8 @@ export function importProducts(ctx: Ctx, csv: string, dryRun: boolean) {
             proPrice: num('proPrice', 'Prix pro') ?? old?.pro_price ?? null, vatRate: old?.vat_rate ?? settings(db).vatRate, minStock: num('min', 'Stock min') ?? old?.min_stock ?? 0,
             maxStock: num('max', 'Stock max') ?? old?.max_stock ?? 0, defaultLocationId: location?.id ?? old?.default_location_id ?? null, active: true,
             units: units.map(u => ({ id: u.id, name: u.name, factor: u.factor, price: u.price, proPrice: u.pro_price })),
-            barcodes: [...codes.filter(c => c.code !== r.barcode).map(c => ({ code: c.code, unitId: c.unit_id })), ...(r.barcode ? [{ code: r.barcode as string }] : [])],
+            // A code that is already known keeps its unit: the file does not say whether it is on the box or on the piece.
+            barcodes: [...codes.map(c => ({ code: c.code, unitId: c.unit_id })), ...(r.barcode && !codes.some(c => codeKey(c.code) === codeKey(r.barcode)) ? [{ code: r.barcode as string }] : [])],
           });
           if (cost != null && !old) db.run('UPDATE products SET avg_cost = ? WHERE id = ?', cost * 1000, id);
           if (qty) move(ctx, { productId: id, locationId: location?.id ?? 1, qty, type: 'opening', ref: 'import' });

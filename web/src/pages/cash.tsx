@@ -1,21 +1,21 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { post, uid, useApi, useWaiting } from '../api.ts';
+import { isOwn, post, uid, useApi, useWaiting } from '../api.ts';
 import { date, dateTime, dt, Empty, Field, FormModal, Loading, Num, Page, useAction, useSession } from '../ui.tsx';
 
 const TYPES: Record<string, string> = { sale: 'Vente', refund: 'Remboursement', customer: 'Paiement client', supplier: 'Paiement fournisseur', expense: 'Dépense', withdrawal: 'Retrait' };
 export const EXPENSES = ['Transport', 'Électricité et eau', 'Loyer', 'Salaires', 'Fournitures', 'Réparations', 'Repas', 'Autre'];
 
 export function Cash() {
-  const { user, toast } = useSession();
+  const { user, toast, settings, can } = useSession();
   const { data, error } = useApi('/cash');
-  const mine = useWaiting().filter(w => w.userId === user.id);
+  const mine = useWaiting().filter(w => isOwn(w, user.id, settings.shopId));
   const [opening, setOpening] = useState<number | null>(null);
   const [modal, setModal] = useState<'out' | 'close' | null>(null);
   const { run, busy } = useAction();
   if (!data) return <Page title="Ma caisse"><Loading error={error} /></Page>;
   const s = data.session;
-  return <Page title="Ma caisse" actions={s && <><button onClick={() => setModal('out')}>Sortie d'argent</button><button className="primary" onClick={() => setModal('close')}>Fermer la caisse</button></>}>
+  return <Page title="Ma caisse" actions={s && <>{(can('cash.expense') || can('cash.withdraw')) && <button onClick={() => setModal('out')}>Sortie d'argent</button>}<button className="primary" onClick={() => setModal('close')}>Fermer la caisse</button></>}>
     {mine.length > 0 && <div className="notice warn">{mine.length} vente{mine.length > 1 ? 's attendent' : ' attend'} d'être envoyée{mine.length > 1 ? 's' : ''}. <Link to="/ventes">Voir</Link></div>}
     {s ? <section className="sheet"><header><h2>Ouverte le {dateTime(s.openedAt)}</h2><span className="sub">Fond de caisse : {dt(s.opening)}</span></header>
       {s.movements.length ? <div className="scroll"><table><thead><tr><th>Heure</th><th>Opération</th><th className="r">Montant</th></tr></thead><tbody>{s.movements.map((m: any) => <tr key={m.id}><td className="nowrap">{dateTime(m.at)}</td><td>{TYPES[m.type]}<span className="sub">{m.ref} {m.note}</span></td><td className={`r ${m.amount < 0 ? 'bad' : ''}`}>{dt(m.amount)}</td></tr>)}</tbody></table></div> : <Empty title="Aucun mouvement en espèces" />}</section>
@@ -29,13 +29,14 @@ export function Cash() {
 }
 
 export function ExpenseForm({ till, onClose }: { till: boolean; onClose: () => void }) {
-  const { toast } = useSession();
-  const [category, setCategory] = useState(EXPENSES[0]!);
+  const { toast, can, settings } = useSession();
+  const reasons = [...(!till || can('cash.expense') ? EXPENSES : []), ...(till && can('cash.withdraw') ? ['Retrait du propriétaire'] : [])];
+  const [category, setCategory] = useState(reasons[0]!);
   const [amount, setAmount] = useState<number | null>(null);
   const [note, setNote] = useState('');
   return <FormModal title={till ? "Sortie d'argent de la caisse" : 'Dépense payée hors caisse'} action="Enregistrer" disabled={!amount} onClose={onClose} onSubmit={async () => { await post('/expenses', { id: uid(), category, amount, note, fromTill: till }); toast('Enregistré'); onClose(); }}>
-    <Field label="Montant"><Num money autoFocus value={amount} onChange={setAmount} /></Field>
-    <Field label="Motif"><select value={category} onChange={e => setCategory(e.target.value)}>{[...EXPENSES, ...(till ? ['Retrait du propriétaire'] : [])].map(c => <option key={c}>{c}</option>)}</select></Field>
+    <Field label="Montant" hint={till && !can('cash.withdraw') ? `Au plus ${dt(settings.maxCashOut)} sans l'administrateur` : undefined}><Num money autoFocus value={amount} onChange={setAmount} /></Field>
+    <Field label="Motif"><select value={category} onChange={e => setCategory(e.target.value)}>{reasons.map(c => <option key={c}>{c}</option>)}</select></Field>
     <Field wide label="Détail"><input value={note} onChange={e => setNote(e.target.value)} /></Field>
   </FormModal>;
 }

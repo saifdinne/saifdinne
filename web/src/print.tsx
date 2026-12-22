@@ -1,6 +1,8 @@
 import JsBarcode from 'jsbarcode';
 import { useEffect, useRef } from 'react';
-import type { Row, Settings } from './api.ts';
+import type { Product, Row, Settings } from './api.ts';
+import { listPrice } from './price.ts';
+import { codeKey } from '../../shared/codes.ts';
 import { date, dateTime, dt, METHODS, qu } from './ui.tsx';
 
 function Shop({ shop }: { shop: Settings }) {
@@ -21,8 +23,10 @@ export function Ticket({ sale, shop }: { sale: Row; shop: Settings }) {
 }
 
 export function Invoice({ sale, shop, title }: { sale: Row; shop: Settings; title: string }) {
+  // The number is given when the sale reaches the server, so the invoice carries that date.
+  const issued = sale.recorded_at ?? sale.at;
   return <>
-    <div className="split"><div><Shop shop={shop} /></div><div style={{ textAlign: 'right' }}><div className="big">{title}</div><div>{sale.number}</div><div>{date(sale.at)}</div></div></div>
+    <div className="split"><div><Shop shop={shop} /></div><div style={{ textAlign: 'right' }}><div className="big">{title}</div><div>{sale.number}</div><div>{date(issued)}</div>{date(issued) !== date(sale.at) && <div>Vente du {date(sale.at)}</div>}</div></div>
     {sale.customer && <div style={{ margin: '20px 0 8px' }}><b>{sale.customer}</b>{sale.customer_address && <div>{sale.customer_address}</div>}{sale.customer_tax_id && <div>MF : {sale.customer_tax_id}</div>}{sale.project && <div>Chantier : {sale.project}</div>}</div>}
     <table><thead><tr><th>Désignation</th><th className="r">Quantité</th><th className="r">Prix TTC</th><th className="r">TVA</th><th className="r">Total TTC</th></tr></thead>
       <tbody>{sale.lines.map((l: Row, i: number) => <tr key={i}><td>{l.label}{l.sku && ` (${l.sku})`}</td><td className="r">{qu(l.qty, l.unit_name)}</td><td className="r">{dt(l.unit_price, false)}</td><td className="r">{l.vat_rate} %</td><td className="r">{dt(l.total, false)}</td></tr>)}</tbody></table>
@@ -51,9 +55,15 @@ export function Barcode({ code }: { code: string }) {
   useEffect(() => { try { JsBarcode(ref.current, code, { format: 'CODE128', displayValue: false, margin: 0, height: 40, width: 2 }); ref.current!.setAttribute('preserveAspectRatio', 'none'); } catch { ref.current?.replaceChildren(); } }, [code]);
   return <svg ref={ref} />;
 }
-export function ProductTags({ product, copies }: { product: Row; copies: number }) {
-  const code = product.barcodes[0]?.code ?? product.sku;
-  return <>{Array.from({ length: copies }, (_, i) => <div className="tag" key={i}><b>{product.name}</b><Barcode code={code} /><div className="split"><span>{code}</span><span className="big">{product.price ? dt(product.price) : ''}</span></div></div>)}</>;
+/** The code to print for one unit: the reference stands for the base unit only, so a box needs its own barcode. */
+export function tagCode(product: Product, unitId: number | null) {
+  const own = product.barcodes.filter(b => b.unitId === unitId).map(b => b.code);
+  return own.find(c => codeKey(c) !== codeKey(product.sku)) ?? own[0] ?? (unitId ? null : product.sku);
+}
+export function ProductTags({ product, unitId, copies }: { product: Product; unitId: number | null; copies: number }) {
+  const code = tagCode(product, unitId)!, price = listPrice(product, unitId, false);
+  const unit = product.units.find(u => u.id === unitId);
+  return <>{Array.from({ length: copies }, (_, i) => <div className="tag" key={i}><b>{product.name}</b><Barcode code={code} /><div className="split"><span>{code}</span><span>{unit?.name ?? product.baseUnit}</span><span className="big">{price ? dt(price) : ''}</span></div></div>)}</>;
 }
 export function LocationTags({ codes }: { codes: string[] }) {
   return <>{codes.map(c => <div className="tag place" key={c}>{c}<Barcode code={c} /></div>)}</>;

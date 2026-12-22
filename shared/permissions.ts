@@ -17,6 +17,8 @@ export const PERMISSIONS = {
   'customers.write': 'Gérer les clients',
   'customers.credit': 'Fixer les plafonds de crédit',
   'cash.use': 'Tenir une caisse',
+  'cash.expense': 'Payer une dépense depuis sa caisse',
+  'cash.withdraw': "Retirer de l'argent pour le propriétaire, sans limite de montant",
   'finance.view': 'Voir les rapports et les finances',
   'admin': 'Utilisateurs, réglages, sauvegardes et journal',
 } as const;
@@ -26,5 +28,5 @@ export const ALL_PERMISSIONS = Object.keys(PERMISSIONS) as Permission[];
 
 export const EMPLOYEE_PERMISSIONS: Permission[] = [
   'products.write', 'purchases.write', 'stock.receive', 'stock.move', 'stock.count',
-  'sales.sell', 'sales.return', 'customers.write', 'cash.use',
+  'sales.sell', 'sales.return', 'customers.write', 'cash.use', 'cash.expense',
 ];

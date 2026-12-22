@@ -214,4 +214,50 @@ CREATE TRIGGER locations_renamed AFTER UPDATE OF code ON locations WHEN OLD.code
   INSERT INTO product_changes SELECT s.product_id, (SELECT COALESCE(MAX(rev), 0) + 1 FROM product_changes) FROM stock s WHERE s.location_id = NEW.id
     ON CONFLICT (product_id) DO UPDATE SET rev = excluded.rev;
 END;
+`, `
+/* Names and addresses as printed on a document. A sale points to them, so a later change of customer or shop does not rewrite old papers. */
+CREATE TABLE identities (id INTEGER PRIMARY KEY, data TEXT NOT NULL UNIQUE) STRICT;
+ALTER TABLE sales ADD COLUMN seller_id INTEGER REFERENCES identities(id);
+ALTER TABLE sales ADD COLUMN buyer_id INTEGER REFERENCES identities(id);
+/* 1 = sale from before this update: the details are those known on the day of the update, not those of the sale. */
+ALTER TABLE sales ADD COLUMN restated INTEGER NOT NULL DEFAULT 0;
+/* When the server received the sale, if that is not when it was made. */
+ALTER TABLE sales ADD COLUMN recorded_at TEXT;
+ALTER TABLE sale_lines ADD COLUMN sku TEXT;
+INSERT OR IGNORE INTO identities (data) SELECT json_object(
+  'shopName', COALESCE((SELECT value ->> '$' FROM settings WHERE key = 'shopName'), 'Ma quincaillerie'), 'address', COALESCE((SELECT value ->> '$' FROM settings WHERE key = 'address'), ''),
+  'phone', COALESCE((SELECT value ->> '$' FROM settings WHERE key = 'phone'), ''), 'taxId', COALESCE((SELECT value ->> '$' FROM settings WHERE key = 'taxId'), ''),
+  'receiptFooter', COALESCE((SELECT value ->> '$' FROM settings WHERE key = 'receiptFooter'), 'Merci de votre visite')) WHERE EXISTS (SELECT 1 FROM sales);
+UPDATE sales SET restated = 1, seller_id = (SELECT id FROM identities);
+INSERT OR IGNORE INTO identities (data) SELECT json_object('name', name, 'address', address, 'taxId', tax_id, 'phone', phone) FROM customers WHERE id IN (SELECT customer_id FROM sales);
+UPDATE sales SET buyer_id = (SELECT i.id FROM customers c JOIN identities i ON i.data = json_object('name', c.name, 'address', c.address, 'taxId', c.tax_id, 'phone', c.phone) WHERE c.id = sales.customer_id) WHERE customer_id IS NOT NULL;
+UPDATE sale_lines SET sku = (SELECT sku FROM products WHERE id = product_id);
+
+/* A basket on hold or a quote becomes one sale only. */
+ALTER TABLE drafts ADD COLUMN sale_id TEXT REFERENCES sales(id);
+/* What a repeated request must match. */
+ALTER TABLE operations ADD COLUMN digest TEXT;
+/* Someone looked at it. */
+ALTER TABLE audit_log ADD COLUMN reviewed_at TEXT;
+ALTER TABLE audit_log ADD COLUMN reviewed_by INTEGER REFERENCES users(id);
+CREATE INDEX barcodes_any_case ON barcodes(code COLLATE NOCASE);
+
+/* Deliveries that differ from the order, waiting for someone who may approve. No stock and no debt until then. */
+CREATE TABLE pending_receipts (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+  order_id INTEGER REFERENCES purchase_orders(id), doc_number TEXT, input TEXT NOT NULL, reasons TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')), decided_by INTEGER REFERENCES users(id), decided_at TEXT,
+  receipt_id INTEGER REFERENCES receipts(id)
+) STRICT;
+
+/* Shelves removed from a rack could still receive goods, which then were on no plan. They go to the place without a rack of the same site. */
+INSERT INTO stock_movements (at, product_id, location_id, qty, type, unit_cost, note)
+  SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), s.product_id, CASE side WHEN 1 THEN (SELECT MIN(g.id) FROM locations g WHERE g.site_id = l.site_id AND g.rack_id IS NULL) ELSE l.id END,
+    side * s.qty, 'transfer', p.avg_cost, 'Étagère supprimée : ' || l.code
+  FROM stock s JOIN locations l ON l.id = s.location_id JOIN products p ON p.id = s.product_id JOIN (SELECT -1 AS side UNION ALL SELECT 1) WHERE l.active = 0 AND s.qty <> 0;
+UPDATE products SET default_location_id = NULL WHERE default_location_id IN (SELECT id FROM locations WHERE active = 0);
+
+/* Paying an expense from the till and taking money out for the owner are now two permissions. */
+UPDATE roles SET permissions = json_insert(permissions, '$[#]', 'cash.expense') WHERE permissions LIKE '%"cash.use"%';
+UPDATE roles SET permissions = json_insert(permissions, '$[#]', 'cash.withdraw') WHERE permissions LIKE '%"cash.use"%' AND permissions LIKE '%"finance.view"%';
 `];
