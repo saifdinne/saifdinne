@@ -1,0 +1,192 @@
+import { normalize, parseMilli } from '../shared/units.ts';
+import { audit, can, fail, need, now, settings, type Ctx, type Row } from './db.ts';
+import { move } from './stock.ts';
+
+export interface UnitInput { id?: number; name: string; factor: number; price: number | null; proPrice: number | null }
+export interface ProductInput {
+  id?: number; sku?: string; name: string; category: string; brand: string; specs: string; synonyms: string; baseUnit: string;
+  price: number; proPrice: number | null; vatRate: number; minStock: number; maxStock: number; defaultLocationId: number | null;
+  active: boolean; units: UnitInput[]; barcodes: { code: string; unitId?: number | null; unitName?: string | null }[];
+}
+
+export function listProducts(ctx: Ctx) {
+  const { db } = ctx;
+  const units = Map.groupBy(db.all('SELECT * FROM product_units WHERE active = 1 ORDER BY factor'), u => u.product_id);
+  const codes = Map.groupBy(db.all('SELECT * FROM barcodes'), b => b.product_id);
+  const stock = Map.groupBy(db.all(`SELECT s.product_id, s.qty, s.location_id, l.code, l.site_id FROM stock s JOIN locations l ON l.id = s.location_id
+    WHERE s.qty <> 0 ORDER BY s.qty DESC`), s => s.product_id);
+  return db.all(`SELECT p.*, c.name AS category FROM products p LEFT JOIN categories c ON c.id = p.category_id ORDER BY p.name COLLATE NOCASE`).map(p => ({
+    id: p.id, sku: p.sku, name: p.name, category: p.category ?? '', brand: p.brand, specs: p.specs, synonyms: p.synonyms, search: p.search,
+    baseUnit: p.base_unit, price: p.price, proPrice: p.pro_price, vatRate: p.vat_rate, minStock: p.min_stock, maxStock: p.max_stock,
+    defaultLocationId: p.default_location_id, active: !!p.active, ...(can(ctx, 'costs.view') ? { avgCost: p.avg_cost } : {}),
+    units: (units.get(p.id) ?? []).map(u => ({ id: u.id, name: u.name, factor: u.factor, price: u.price, proPrice: u.pro_price })),
+    barcodes: (codes.get(p.id) ?? []).map(b => ({ code: b.code, unitId: b.unit_id })),
+    stock: (stock.get(p.id) ?? []).map(s => ({ locationId: s.location_id, code: s.code, siteId: s.site_id, qty: s.qty })),
+    qty: (stock.get(p.id) ?? []).reduce((a, s) => a + s.qty, 0),
+  }));
+}
+export type Product = ReturnType<typeof listProducts>[number];
+
+function categoryId(ctx: Ctx, name: string) {
+  if (!name.trim()) return null;
+  return ctx.db.get('SELECT id FROM categories WHERE name = ?', name.trim())?.id ?? ctx.db.insert('INSERT INTO categories (name) VALUES (?)', name.trim());
+}
+
+export function saveProduct(ctx: Ctx, input: ProductInput) {
+  need(ctx, 'products.write');
+  const { db } = ctx;
+  return db.tx(() => {
+    const old = input.id ? db.get('SELECT * FROM products WHERE id = ?', input.id) ?? fail('Article introuvable.', 'not_found', 404) : null;
+    const mayPrice = can(ctx, 'prices.write');
+    // Without the price permission, prices keep their stored value (0 = "à définir" for a new article).
+    const price = mayPrice ? input.price : old?.price ?? 0;
+    const proPrice = mayPrice ? input.proPrice : old?.pro_price ?? null;
+    const sku = input.sku?.trim() || old?.sku || nextSku(ctx);
+    if (db.get('SELECT 1 FROM products WHERE sku = ? AND id <> ?', sku, input.id ?? 0)) fail(`La référence ${sku} existe déjà.`, 'duplicate', 409);
+    if (old && old.base_unit !== input.baseUnit && db.get('SELECT 1 FROM stock_movements WHERE product_id = ?', old.id))
+      fail("L'unité de base ne change plus une fois que l'article a des mouvements. Créez un nouvel article.");
+    const search = normalize([sku, input.name, input.brand, input.category, input.specs, input.synonyms].join(' '));
+    const values = [sku, input.name.trim(), categoryId(ctx, input.category), input.brand.trim(), input.specs.trim(), input.synonyms.trim(), search,
+      input.baseUnit, price, proPrice, input.vatRate, input.minStock, input.maxStock, input.defaultLocationId, input.active ? 1 : 0];
+    let id = input.id as number;
+    if (old) db.run(`UPDATE products SET sku=?, name=?, category_id=?, brand=?, specs=?, synonyms=?, search=?, base_unit=?, price=?, pro_price=?, vat_rate=?,
+      min_stock=?, max_stock=?, default_location_id=?, active=? WHERE id=?`, ...values, id);
+    else id = db.insert(`INSERT INTO products (sku, name, category_id, brand, specs, synonyms, search, base_unit, price, pro_price, vat_rate, min_stock, max_stock,
+      default_location_id, active, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, ...values, now());
+    logPrice(ctx, id, 'price', old?.price ?? null, price);
+    logPrice(ctx, id, 'pro_price', old?.pro_price ?? null, proPrice);
+
+    const existing = db.all('SELECT * FROM product_units WHERE product_id = ?', id);
+    const keep = new Set<number>();
+    for (const u of input.units) {
+      if (u.name.trim().toLowerCase() === input.baseUnit.toLowerCase()) fail(`L'unité « ${u.name} » est déjà l'unité de base.`);
+      const prev = existing.find(e => e.id === u.id) ?? existing.find(e => e.name === u.name.trim());
+      const up = mayPrice ? u.price : prev?.price ?? null;
+      const upp = mayPrice ? u.proPrice : prev?.pro_price ?? null;
+      let uid: number;
+      if (prev) {
+        uid = prev.id;
+        db.run('UPDATE product_units SET name=?, factor=?, price=?, pro_price=?, active=1 WHERE id=?', u.name.trim(), u.factor, up, upp, uid);
+        logPrice(ctx, id, `price:${u.name}`, prev.price, up);
+      } else uid = db.insert('INSERT INTO product_units (product_id, name, factor, price, pro_price) VALUES (?,?,?,?,?)', id, u.name.trim(), u.factor, up, upp);
+      keep.add(uid);
+    }
+    for (const e of existing) if (!keep.has(e.id)) db.run('UPDATE product_units SET active = 0 WHERE id = ?', e.id);
+
+    db.run('DELETE FROM barcodes WHERE product_id = ?', id);
+    for (const b of input.barcodes) {
+      const code = b.code.trim();
+      if (!code) continue;
+      const other = db.get('SELECT p.name FROM barcodes b JOIN products p ON p.id = b.product_id WHERE b.code = ?', code);
+      if (other) fail(`Le code-barres ${code} appartient déjà à « ${other.name} ».`, 'duplicate', 409);
+      const unitId = b.unitName ? db.get('SELECT id FROM product_units WHERE product_id = ? AND name = ? AND active = 1', id, b.unitName)?.id : b.unitId;
+      db.run('INSERT INTO barcodes VALUES (?,?,?)', code, id, unitId && keep.has(unitId) ? unitId : null);
+    }
+    audit(ctx, old ? 'update' : 'create', 'product', id, { sku, name: input.name });
+    return { id, sku };
+  });
+}
+
+function nextSku(ctx: Ctx) {
+  for (;;) {
+    const { value } = ctx.db.get(`INSERT INTO counters VALUES ('sku', 1) ON CONFLICT (key) DO UPDATE SET value = value + 1 RETURNING value`)!;
+    const sku = `A${String(value).padStart(5, '0')}`;
+    if (!ctx.db.get('SELECT 1 FROM products WHERE sku = ?', sku)) return sku;
+  }
+}
+function logPrice(ctx: Ctx, productId: number, field: string, before: number | null, after: number | null) {
+  if (before !== after) ctx.db.run('INSERT INTO price_history (product_id, field, old_value, new_value, user_id, at) VALUES (?,?,?,?,?,?)', productId, field, before, after, ctx.user.id, now());
+}
+
+export function productHistory(ctx: Ctx, id: number) {
+  const costs = can(ctx, 'costs.view');
+  return {
+    movements: ctx.db.all(`SELECT m.id, m.at, m.qty, m.type, m.ref, m.note, l.code AS location, u.name AS user FROM stock_movements m JOIN locations l ON l.id = m.location_id
+      LEFT JOIN users u ON u.id = m.user_id WHERE m.product_id = ? ORDER BY m.id DESC LIMIT 200`, id),
+    prices: ctx.db.all(`SELECT h.*, u.name AS user FROM price_history h LEFT JOIN users u ON u.id = h.user_id WHERE product_id = ? ORDER BY h.id DESC LIMIT 50`, id),
+    purchases: costs ? ctx.db.all(`SELECT r.at, r.number, s.name AS supplier, l.unit_name, l.qty, l.unit_cost FROM receipt_lines l JOIN receipts r ON r.id = l.receipt_id
+      JOIN suppliers s ON s.id = r.supplier_id WHERE l.product_id = ? ORDER BY r.id DESC LIMIT 50`, id) : [],
+  };
+}
+
+/** Accepts ; , or tab separated text with quoted fields. */
+export function parseCsv(text: string): string[][] {
+  const first = text.split('\n', 1)[0]!;
+  const sep = [';', '\t', ','].reduce((a, b) => (first.split(b).length > first.split(a).length ? b : a));
+  const rows: string[][] = [];
+  let row: string[] = [], cell = '', quoted = false;
+  for (let i = text.charCodeAt(0) === 0xfeff ? 1 : 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else cell += c;
+    } else if (c === '"' && cell === '') quoted = true;
+    else if (c === sep) { row.push(cell); cell = ''; }
+    else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (c !== '\r') cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(v => v.trim()));
+}
+
+const COLUMNS: Record<string, string[]> = {
+  sku: ['reference', 'ref', 'sku', 'code'], name: ['designation', 'nom', 'article', 'libelle'], category: ['categorie', 'famille'], brand: ['marque'],
+  specs: ['caracteristiques', 'specifications'], synonyms: ['synonymes', 'autres noms'], unit: ['unite'], price: ['prix', 'prix de vente', 'prix ttc'],
+  proPrice: ['prix pro', 'prix professionnel', 'prix gros'], cost: ['cout', "prix d'achat", 'prix achat', 'cout ht'], barcode: ['code-barres', 'code barres', 'ean'],
+  min: ['stock min', 'minimum'], max: ['stock max', 'maximum'], qty: ['stock', 'quantite'], location: ['emplacement'],
+};
+
+/** Creates or updates articles by reference. `dryRun` reports problems without saving anything. */
+export function importProducts(ctx: Ctx, csv: string, dryRun: boolean) {
+  need(ctx, 'admin');
+  const { db } = ctx;
+  const [head, ...rows] = parseCsv(csv);
+  if (!head) fail('Le fichier est vide.');
+  const cols = head!.map(h => Object.keys(COLUMNS).find(k => COLUMNS[k]!.includes(normalize(h))));
+  if (!cols.includes('name')) fail('La colonne « Désignation » est obligatoire.');
+  const errors: { row: number; message: string }[] = [];
+  let created = 0, updated = 0;
+  const run = () => {
+    rows.forEach((cells, i) => {
+      const r: Row = {};
+      cols.forEach((k, c) => { if (k) r[k] = (cells[c] ?? '').trim(); });
+      try {
+        const num = (key: string, label: string) => {
+          if (!r[key]) return null;
+          const v = parseMilli(r[key]);
+          if (v == null || v < 0) fail(`${label} « ${r[key]} » n'est pas un nombre valide.`);
+          return v;
+        };
+        if (!r.name) fail('Désignation manquante.');
+        const old = r.sku ? db.get('SELECT p.*, c.name AS category FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE sku = ?', r.sku) : null;
+        const units = old ? db.all('SELECT * FROM product_units WHERE product_id = ? AND active = 1', old.id) : [];
+        const codes = old ? db.all('SELECT code, unit_id FROM barcodes WHERE product_id = ?', old.id) : [];
+        const location = r.location ? db.get('SELECT id FROM locations WHERE code = ? AND active = 1', r.location) ?? fail(`Emplacement « ${r.location} » inconnu.`) : null;
+        const cost = num('cost', "Prix d'achat");
+        const qty = num('qty', 'Stock');
+        if (old && qty) fail("L'article existe déjà : corrigez son stock par un inventaire, pas par l'import.");
+        db.tx(() => {
+          const { id } = saveProduct(ctx, {
+            id: old?.id, sku: r.sku, name: r.name, category: r.category || old?.category || '', brand: r.brand || old?.brand || '', specs: r.specs || old?.specs || '',
+            synonyms: r.synonyms || old?.synonyms || '', baseUnit: r.unit || old?.base_unit || 'pièce', price: num('price', 'Prix') ?? old?.price ?? 0,
+            proPrice: num('proPrice', 'Prix pro') ?? old?.pro_price ?? null, vatRate: old?.vat_rate ?? settings(db).vatRate, minStock: num('min', 'Stock min') ?? old?.min_stock ?? 0,
+            maxStock: num('max', 'Stock max') ?? old?.max_stock ?? 0, defaultLocationId: location?.id ?? old?.default_location_id ?? null, active: true,
+            units: units.map(u => ({ id: u.id, name: u.name, factor: u.factor, price: u.price, proPrice: u.pro_price })),
+            barcodes: [...codes.filter(c => c.code !== r.barcode).map(c => ({ code: c.code, unitId: c.unit_id })), ...(r.barcode ? [{ code: r.barcode as string }] : [])],
+          });
+          if (cost != null && !old) db.run('UPDATE products SET avg_cost = ? WHERE id = ?', cost * 1000, id);
+          if (qty) move(ctx, { productId: id, locationId: location?.id ?? 1, qty, type: 'opening', ref: 'import' });
+        });
+        if (old) updated++; else created++;
+      } catch (e) {
+        errors.push({ row: i + 2, message: (e as Error).message });
+      }
+    });
+    if (dryRun || errors.length) throw ROLLBACK;
+  };
+  const ROLLBACK = new Error('rollback');
+  try { db.tx(run); } catch (e) { if (e !== ROLLBACK) throw e; }
+  if (!dryRun && !errors.length) audit(ctx, 'import', 'product', null, { created, updated });
+  return { created, updated, errors, saved: !dryRun && !errors.length };
+}

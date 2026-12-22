@@ -1,0 +1,60 @@
+import JsBarcode from 'jsbarcode';
+import { useEffect, useRef } from 'react';
+import type { Row, Settings } from './api.ts';
+import { date, dateTime, dt, METHODS, qt, qu } from './ui.tsx';
+
+function Shop({ shop }: { shop: Settings }) {
+  return <><div className="big">{shop.shopName}</div>{shop.address && <div>{shop.address}</div>}{shop.phone && <div>Tél. {shop.phone}</div>}{shop.taxId && <div>MF : {shop.taxId}</div>}</>;
+}
+
+export function Ticket({ sale, shop }: { sale: Row; shop: Settings }) {
+  return <>
+    <div className="center"><Shop shop={shop} /></div>
+    <p className="split" style={{ marginTop: 8 }}><span>{sale.number}</span><span>{dateTime(sale.at)}</span></p>
+    {sale.customer && <p>Client : {sale.customer}</p>}
+    <table><tbody>{sale.lines.map((l: Row, i: number) => <tr key={i}><td>{l.label}<br />{qu(l.qty, l.unit_name)} × {dt(l.unit_price, false)}</td><td className="r">{dt(l.total, false)}</td></tr>)}</tbody></table>
+    <p className="split big"><span>Total</span><span>{dt(sale.total)}</span></p>
+    {sale.payments.map((p: Row, i: number) => <p className="split" key={i}><span>{METHODS[p.method]}</span><span>{dt(p.amount)}</span></p>)}
+    {sale.credit > 0 && <p className="split"><span>Reste dû</span><span>{dt(sale.credit)}</span></p>}
+    <p className="center" style={{ marginTop: 10 }}>{shop.receiptFooter}</p>
+  </>;
+}
+
+export function Invoice({ sale, shop, title }: { sale: Row; shop: Settings; title: string }) {
+  return <>
+    <div className="split"><div><Shop shop={shop} /></div><div style={{ textAlign: 'right' }}><div className="big">{title}</div><div>{sale.number}</div><div>{date(sale.at)}</div></div></div>
+    {sale.customer && <div style={{ margin: '20px 0 8px' }}><b>{sale.customer}</b>{sale.customer_address && <div>{sale.customer_address}</div>}{sale.customer_tax_id && <div>MF : {sale.customer_tax_id}</div>}{sale.project && <div>Chantier : {sale.project}</div>}</div>}
+    <table><thead><tr><th>Désignation</th><th className="r">Quantité</th><th className="r">Prix TTC</th><th className="r">TVA</th><th className="r">Total TTC</th></tr></thead>
+      <tbody>{sale.lines.map((l: Row, i: number) => <tr key={i}><td>{l.label}{l.sku && ` (${l.sku})`}</td><td className="r">{qu(l.qty, l.unit_name)}</td><td className="r">{dt(l.unit_price, false)}</td><td className="r">{l.vat_rate} %</td><td className="r">{dt(l.total, false)}</td></tr>)}</tbody></table>
+    <div style={{ marginLeft: 'auto', width: '55%' }}>
+      {sale.vat.map((v: Row) => <div key={v.rate}><p className="split"><span>Total HT à {v.rate} %</span><span>{dt(v.ht)}</span></p><p className="split"><span>TVA {v.rate} %</span><span>{dt(v.vat)}</span></p></div>)}
+      {sale.stamp > 0 && <p className="split"><span>Timbre fiscal</span><span>{dt(sale.stamp)}</span></p>}
+      <p className="split big"><span>Total TTC</span><span>{dt(sale.total)}</span></p>
+      {sale.credit > 0 && <p className="split"><span>Reste dû</span><span>{dt(sale.credit)}</span></p>}
+    </div>
+  </>;
+}
+
+export function Statement({ customer, entries, shop }: { customer: Row; entries: Row[]; shop: Settings }) {
+  return <>
+    <div className="split"><div><Shop shop={shop} /></div><div style={{ textAlign: 'right' }}><div className="big">Relevé de compte</div><div>{date(new Date().toISOString())}</div></div></div>
+    <p style={{ margin: '18px 0' }}><b>{customer.name}</b></p>
+    <table><thead><tr><th>Date</th><th>Opération</th><th className="r">Montant</th><th className="r">Solde</th></tr></thead><tbody>{[...entries].reverse().map(e => <tr key={e.id}><td>{date(e.at)}</td><td>{LEDGER[e.type]} {e.ref}</td><td className="r">{dt(e.amount, false)}</td><td className="r">{dt(e.balance, false)}</td></tr>)}</tbody></table>
+    <p className="split big"><span>Reste à payer</span><span>{dt(customer.balance)}</span></p>
+  </>;
+}
+export const LEDGER: Record<string, string> = { opening: 'Solde de départ', sale: 'Vente à crédit', payment: 'Paiement', return: 'Retour', bounced: 'Impayé', purchase: 'Réception' };
+
+export function Barcode({ code }: { code: string }) {
+  const ref = useRef<SVGSVGElement>(null);
+  // Code 128 carries any plain ASCII text, so it also works for internal references.
+  useEffect(() => { try { JsBarcode(ref.current, code, { format: 'CODE128', displayValue: false, margin: 0, height: 40, width: 2 }); ref.current!.setAttribute('preserveAspectRatio', 'none'); } catch { ref.current?.replaceChildren(); } }, [code]);
+  return <svg ref={ref} />;
+}
+export function ProductTags({ product, copies }: { product: Row; copies: number }) {
+  const code = product.barcodes[0]?.code ?? product.sku;
+  return <>{Array.from({ length: copies }, (_, i) => <div className="tag" key={i}><b>{product.name}</b><Barcode code={code} /><div className="split"><span>{code}</span><span className="big">{product.price ? dt(product.price) : ''}</span></div></div>)}</>;
+}
+export function LocationTags({ codes }: { codes: string[] }) {
+  return <>{codes.map(c => <div className="tag place" key={c}>{c}<Barcode code={c} /></div>)}</>;
+}

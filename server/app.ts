@@ -1,0 +1,209 @@
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import cookie from '@fastify/cookie';
+import statics from '@fastify/static';
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { ALL_PERMISSIONS, PERMISSIONS, type Permission } from '../shared/permissions.ts';
+import { formatQty } from '../shared/units.ts';
+import * as auth from './auth.ts';
+import * as catalog from './catalog.ts';
+import { AppError, audit, need, settings, today, type Ctx, type Db } from './db.ts';
+import * as money from './money.ts';
+import * as purchases from './purchases.ts';
+import * as reports from './reports.ts';
+import * as sales from './sales.ts';
+import * as stock from './stock.ts';
+
+z.config(z.locales.fr());
+const COOKIE = 'rackwell';
+const id = z.number().int().positive();
+const opId = z.string().min(8).max(64);
+const text = z.string().trim().max(500).default('');
+const name = z.string().trim().min(1, 'Le nom est obligatoire.').max(200);
+const amount = z.number().int().min(0).max(1e12);
+const paid = z.number().int().positive().max(1e12);
+const qty = z.number().int().positive().max(1e12);
+const method = z.enum(['cash', 'card', 'transfer', 'cheque', 'bill']);
+const dueDate = z.iso.date().nullable().default(null);
+const username = z.string().trim().regex(/^[\w.-]{3,40}$/, "L'identifiant doit avoir au moins 3 lettres ou chiffres, sans espace.");
+const password = z.string().min(8, 'Le mot de passe doit avoir au moins 8 caractères.').max(200);
+const day = z.iso.date();
+
+export function buildApp(db: Db, opts: { dist?: string; backupFile?: () => Promise<string> } = {}) {
+  const app = Fastify({ bodyLimit: 8 * 1024 * 1024 });
+  app.register(cookie);
+
+  app.setErrorHandler((err: any, _req, reply) => {
+    if (err instanceof AppError) return reply.code(err.status).send({ code: err.code, message: err.message });
+    if (err instanceof z.ZodError) return reply.code(400).send({ code: 'invalid', message: err.issues[0]?.message ?? 'Vérifiez les champs saisis.', fields: err.issues.map(i => i.path.join('.')) });
+    if (err.statusCode && err.statusCode < 500) return reply.code(err.statusCode).send({ code: 'invalid', message: 'Demande invalide.' });
+    console.error(err);
+    return reply.code(500).send({ code: 'server', message: "Une erreur s'est produite. Rien n'a été enregistré." });
+  });
+  app.addHook('onSend', async (_req, reply) => {
+    reply.header('X-Content-Type-Options', 'nosniff').header('X-Frame-Options', 'DENY').header('Referrer-Policy', 'same-origin')
+      .header('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-ancestors 'none'");
+  });
+
+  const setCookie = (reply: FastifyReply, token: string) =>
+    reply.setCookie(COOKIE, token, { path: '/', httpOnly: true, sameSite: 'strict', secure: process.env.HTTPS === '1', maxAge: 14 * 3600 });
+  const ctxOf = (req: FastifyRequest): Ctx => {
+    const user = auth.userFromToken(db, req.cookies[COOKIE]);
+    if (!user) throw new AppError(401, 'login', 'Connectez-vous pour continuer.');
+    return { db, user };
+  };
+  /** A signed-in route: parses the input, then calls the service, which checks its own permission. */
+  const get = (path: string, fn: (ctx: Ctx, req: { params: any; query: any }) => unknown) =>
+    app.get(`/api${path}`, async req => fn(ctxOf(req), { params: req.params, query: req.query }));
+  const post = <T extends z.ZodType>(path: string, schema: T, fn: (ctx: Ctx, body: z.infer<T>, params: any) => unknown) =>
+    app.post(`/api${path}`, async req => { const ctx = ctxOf(req); return fn(ctx, schema.parse(req.body ?? {}), req.params); });
+  const none = z.object({}).passthrough();
+  const num = (v: string) => id.parse(Number(v));
+
+  /* Session */
+  app.get('/api/health', async () => ({ ok: true }));
+  app.get('/api/me', async req => {
+    const user = auth.userFromToken(db, req.cookies[COOKIE]);
+    return { setup: auth.needsSetup(db), user: user && { id: user.id, name: user.name, permissions: [...user.permissions] }, settings: user ? settings(db) : null };
+  });
+  app.post('/api/setup', async (req, reply) => {
+    const b = z.object({ name, username, password, shopName: name }).parse(req.body);
+    setCookie(reply, auth.setup(db, b));
+    return { ok: true };
+  });
+  app.post('/api/login', async (req, reply) => {
+    const b = z.object({ username: z.string().max(100), password: z.string().max(200) }).parse(req.body);
+    setCookie(reply, auth.login(db, b.username.trim(), b.password));
+    return { ok: true };
+  });
+  app.post('/api/logout', async (req, reply) => {
+    if (req.cookies[COOKIE]) auth.closeSession(db, req.cookies[COOKIE]!);
+    reply.clearCookie(COOKIE, { path: '/' });
+    return { ok: true };
+  });
+
+  /* Catalogue */
+  get('/products', ctx => catalog.listProducts(ctx));
+  get('/products/:id/history', (ctx, r) => catalog.productHistory(ctx, num(r.params.id)));
+  const price = amount.nullable().default(null);
+  post('/products', z.object({
+    id: id.optional(), sku: z.string().trim().max(40).optional(), name, category: text, brand: text, specs: text, synonyms: text, baseUnit: z.string().trim().min(1).max(30),
+    price: amount, proPrice: price, vatRate: z.number().int().min(0).max(100), minStock: amount, maxStock: amount, defaultLocationId: id.nullable().default(null), active: z.boolean().default(true),
+    units: z.array(z.object({ id: id.optional(), name: z.string().trim().min(1).max(30), factor: qty, price, proPrice: price })).max(20),
+    barcodes: z.array(z.object({ code: z.string().trim().max(60), unitId: id.nullable().optional(), unitName: z.string().nullable().optional() })).max(20),
+  }), (ctx, b) => catalog.saveProduct(ctx, b));
+  post('/products/import', z.object({ csv: z.string().max(7e6), dryRun: z.boolean() }), (ctx, b) => catalog.importProducts(ctx, b.csv, b.dryRun));
+
+  /* Stock */
+  get('/layout', ctx => stock.layout(ctx));
+  const cm = z.number().int().min(0).max(100_000);
+  post('/racks', z.object({ id: id.optional(), siteId: id, code: z.string().trim().regex(/^[A-Za-z0-9]{1,8}$/, 'Le code doit avoir 1 à 8 lettres ou chiffres.'), name: text, x: cm, y: cm, width: cm.min(20), depth: cm.min(20),
+    height: cm.min(20), rotation: z.union([z.literal(0), z.literal(90)]), bays: z.number().int().min(1).max(40), levels: z.number().int().min(1).max(12) }), (ctx, b) => stock.saveRack(ctx, b));
+  post('/sites', z.object({ id, name, width: cm.min(100), depth: cm.min(100) }), (ctx, b) => stock.saveSite(ctx, b));
+  post('/transfers', z.object({ id: opId, productId: id, fromId: id, toId: id, qty, note: text }), (ctx, b) => stock.transfer(ctx, b));
+  post('/adjustments', z.object({ id: opId, productId: id, locationId: id, qty: z.number().int().min(-1e12).max(1e12), reason: z.enum(['damaged', 'missing', 'found', 'own_use']), note: text }), (ctx, b) => {
+    const sign = b.reason === 'found' ? 1 : -1;
+    return stock.adjust(ctx, { ...b, qty: sign * Math.abs(b.qty) });
+  });
+  const decision = z.object({ approve: z.boolean() });
+  post('/adjustments/:id/decide', decision, (ctx, b, p) => stock.decideAdjustment(ctx, num(p.id), b.approve));
+  get('/stock/tasks', ctx => stock.stockTasks(ctx));
+  post('/counts', z.object({ locationId: id }), (ctx, b) => stock.openCount(ctx, b.locationId));
+  post('/counts/:id/lines', z.object({ productId: id, counted: amount }), (ctx, b, p) => stock.countLine(ctx, num(p.id), b.productId, b.counted));
+  post('/counts/:id/submit', none, (ctx, _b, p) => stock.submitCount(ctx, num(p.id)));
+  post('/counts/:id/decide', decision, (ctx, b, p) => stock.decideCount(ctx, num(p.id), b.approve));
+
+  /* Purchases */
+  get('/suppliers', ctx => purchases.listSuppliers(ctx));
+  get('/suppliers/:id', (ctx, r) => purchases.supplierDetail(ctx, num(r.params.id)));
+  post('/suppliers', z.object({ id: id.optional(), name, phone: text, address: text, taxId: text, note: text, active: z.boolean().default(true), opening: amount.optional() }), (ctx, b) => purchases.saveSupplier(ctx, b));
+  post('/suppliers/pay', z.object({ id: opId, supplierId: id, method, amount: paid, reference: text, dueDate, fromTill: z.boolean() }), (ctx, b) => purchases.paySupplier(ctx, b));
+  post('/suppliers/return', z.object({ id: opId, supplierId: id, productId: id, locationId: id, qty, amount, note: text }), (ctx, b) => purchases.supplierReturn(ctx, b));
+  get('/orders', ctx => { need(ctx, ctx.user.permissions.has('stock.receive') ? 'stock.receive' : 'purchases.write'); return purchases.listOrders(ctx); });
+  post('/orders', z.object({ id: opId, supplierId: id, note: text, lines: z.array(z.object({ productId: id, unitId: id.nullable(), qty, unitCost: amount })).min(1).max(300) }), (ctx, b) => purchases.saveOrder(ctx, b));
+  post('/orders/:id/status', z.object({ status: z.enum(['approved', 'cancelled']) }), (ctx, b, p) => purchases.setOrderStatus(ctx, num(p.id), b.status));
+  post('/receipts', z.object({ id: opId, supplierId: id, orderId: id.nullable().default(null), docNumber: text, extraCost: amount.default(0),
+    lines: z.array(z.object({ productId: id, unitId: id.nullable(), orderLineId: id.nullable().optional(), qty, unitCost: amount, locationId: id })).min(1).max(300) }), (ctx, b) => purchases.receive(ctx, b));
+  get('/replenishment', ctx => reports.replenishment(ctx));
+
+  /* Customers and sales */
+  get('/customers', ctx => money.listCustomers(ctx));
+  get('/customers/:id', (ctx, r) => money.customerDetail(ctx, num(r.params.id)));
+  post('/customers', z.object({ id: id.optional(), name, phone: text, address: text, taxId: text, kind: z.enum(['individual', 'pro']), creditLimit: amount.default(0), note: text, active: z.boolean().default(true), opening: amount.optional() }), (ctx, b) => money.saveCustomer(ctx, b));
+  post('/customers/pay', z.object({ id: opId, customerId: id, method, amount: paid, reference: text, dueDate }), (ctx, b) => money.customerPayment(ctx, b));
+  post('/sales', z.object({
+    id: opId, docType: z.enum(['ticket', 'invoice']), customerId: id.nullable().default(null), project: text, offline: z.boolean().default(false), draftId: id.nullable().optional(),
+    lines: z.array(z.object({ productId: id.nullable(), unitId: id.nullable().default(null), label: z.string().max(200).optional(), qty, unitPrice: amount })).min(1).max(300),
+    payments: z.array(z.object({ method, amount: paid, reference: text, dueDate })).max(10),
+  }), (ctx, b) => sales.createSale(ctx, b));
+  get('/sales', (ctx, r) => { need(ctx, 'sales.sell'); return sales.listSales(ctx, day.parse(r.query.from ?? today()), day.parse(r.query.to ?? today()), String(r.query.q ?? '').slice(0, 100)); });
+  get('/sales/:id', (ctx, r) => { need(ctx, 'sales.sell'); return sales.saleDetail(ctx, String(r.params.id)); });
+  post('/returns', z.object({ id: opId, saleId: z.string(), refund: z.enum(['cash', 'credit']), lines: z.array(z.object({ saleLineId: id, qty, restock: z.boolean() })).min(1) }), (ctx, b) => sales.createReturn(ctx, b));
+  get('/drafts', ctx => sales.listDrafts(ctx));
+  post('/drafts', z.object({ id: opId, kind: z.enum(['quote', 'hold']), customerId: id.nullable(), total: amount, cart: z.array(z.any()).max(300) }), (ctx, b) => sales.saveDraft(ctx, b));
+  post('/drafts/:id/close', none, (ctx, _b, p) => sales.closeDraft(ctx, num(p.id)));
+  post('/missed-sales', z.object({ label: name, productId: id.nullable().default(null), qty: qty.nullable().default(null) }), (ctx, b) => sales.missedSale(ctx, b));
+
+  /* Cash and finance */
+  get('/cash', ctx => money.cashState(ctx));
+  post('/cash/open', z.object({ opening: amount }), (ctx, b) => money.openCash(ctx, b.opening));
+  post('/cash/close', z.object({ counted: amount, note: text }), (ctx, b) => money.closeCash(ctx, b.counted, b.note));
+  post('/expenses', z.object({ id: opId, category: name, amount: paid, note: text, fromTill: z.boolean() }), (ctx, b) => money.addExpense(ctx, b));
+  get('/payments/pending', ctx => money.pendingPayments(ctx));
+  post('/payments/:id/settle', z.object({ ok: z.boolean() }), (ctx, b, p) => money.settlePayment(ctx, num(p.id), b.ok));
+  get('/home', ctx => reports.home(ctx));
+  get('/reports', (ctx, r) => reports.report(ctx, day.parse(r.query.from), day.parse(r.query.to)));
+
+  /* Administration */
+  get('/admin', ctx => {
+    need(ctx, 'admin');
+    return {
+      users: db.all('SELECT u.id, u.name, u.username, u.active, u.role_id AS roleId, r.name AS role FROM users u JOIN roles r ON r.id = u.role_id ORDER BY u.name'),
+      roles: db.all('SELECT * FROM roles ORDER BY id').map(r => ({ ...r, permissions: JSON.parse(r.permissions) })),
+      permissions: PERMISSIONS,
+    };
+  });
+  get('/audit', (ctx, r) => {
+    need(ctx, 'admin');
+    return db.all('SELECT a.*, u.name AS user FROM audit_log a LEFT JOIN users u ON u.id = a.user_id WHERE a.id < ? ORDER BY a.id DESC LIMIT 100', Number(r.query.before) || Number.MAX_SAFE_INTEGER);
+  });
+  post('/users', z.object({ id: id.optional(), name, username, password: password.optional(), roleId: id, active: z.boolean() }), (ctx, b) => auth.saveUser(ctx, b));
+  post('/roles', z.object({ id: id.optional(), name, permissions: z.array(z.enum(ALL_PERMISSIONS as [Permission, ...Permission[]])) }), (ctx, b) => auth.saveRole(ctx, b));
+  post('/settings', z.object({ shopName: name, address: text, phone: text, taxId: text, receiptFooter: text, stampDuty: amount, maxDiscount: z.number().int().min(0).max(100), adjustmentLimit: amount, vatRate: z.number().int().min(0).max(100) }), (ctx, b) => {
+    need(ctx, 'admin');
+    db.tx(() => {
+      for (const [k, v] of Object.entries(b)) db.run('INSERT OR REPLACE INTO settings VALUES (?,?)', k, JSON.stringify(v));
+      audit(ctx, 'update', 'settings', null, b);
+    });
+    return settings(db);
+  });
+
+  /* Files */
+  app.get('/api/export/products.csv', async (req, reply) => {
+    const ctx = ctxOf(req);
+    need(ctx, 'admin');
+    const m = (v: number | null | undefined) => (v == null ? '' : (v / 1000).toFixed(3).replace('.', ','));
+    const rows = [['Référence', 'Désignation', 'Catégorie', 'Marque', 'Caractéristiques', 'Synonymes', 'Unité', 'Prix', 'Prix pro', "Prix d'achat", 'Code-barres', 'Stock min', 'Stock max', 'Quantité totale'],
+      ...catalog.listProducts(ctx).map(p => [p.sku, p.name, p.category, p.brand, p.specs, p.synonyms, p.baseUnit, m(p.price), m(p.proPrice), m(Math.round((p.avgCost ?? 0) / 1000)), p.barcodes[0]?.code ?? '', formatQty(p.minStock), formatQty(p.maxStock), formatQty(p.qty)])];
+    return reply.header('Content-Type', 'text/csv; charset=utf-8').header('Content-Disposition', `attachment; filename="articles-${today()}.csv"`)
+      .send('\ufeff' + rows.map(r => r.map(reports.csvCell).join(';')).join('\r\n'));
+  });
+  app.get('/api/backup', async (req, reply) => {
+    const ctx = ctxOf(req);
+    need(ctx, 'admin');
+    if (!opts.backupFile) throw new AppError(404, 'not_found', 'Sauvegarde indisponible.');
+    const file = await opts.backupFile();
+    audit(ctx, 'download', 'backup', null);
+    const { createReadStream } = await import('node:fs');
+    return reply.header('Content-Type', 'application/octet-stream').header('Content-Disposition', `attachment; filename="rackwell-${today()}.db"`).send(createReadStream(file));
+  });
+
+  const dist = opts.dist ?? resolve(import.meta.dirname, '../dist');
+  if (existsSync(join(dist, 'index.html'))) {
+    app.register(statics, { root: dist });
+    app.setNotFoundHandler((req, reply) =>
+      req.url.startsWith('/api/') || req.method !== 'GET' ? reply.code(404).send({ code: 'not_found', message: 'Introuvable.' }) : reply.sendFile('index.html'));
+  }
+  return app;
+}

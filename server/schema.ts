@@ -1,0 +1,180 @@
+/** Each entry runs once, in order. Never edit an entry that has shipped: add a new one. */
+export const migrations: string[] = [`
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+CREATE TABLE counters (key TEXT PRIMARY KEY, value INTEGER NOT NULL) STRICT;
+
+CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, permissions TEXT NOT NULL, locked INTEGER NOT NULL DEFAULT 0) STRICT;
+CREATE TABLE users (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL, role_id INTEGER NOT NULL REFERENCES roles(id),
+  active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+) STRICT;
+CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires_at TEXT NOT NULL) STRICT;
+CREATE TABLE audit_log (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, user_id INTEGER REFERENCES users(id),
+  action TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT, detail TEXT, review INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX audit_at ON audit_log(at);
+
+CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE) STRICT;
+CREATE TABLE products (
+  id INTEGER PRIMARY KEY, sku TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL,
+  category_id INTEGER REFERENCES categories(id), brand TEXT NOT NULL DEFAULT '',
+  specs TEXT NOT NULL DEFAULT '', synonyms TEXT NOT NULL DEFAULT '', search TEXT NOT NULL,
+  base_unit TEXT NOT NULL, price INTEGER NOT NULL DEFAULT 0 CHECK (price >= 0),
+  pro_price INTEGER CHECK (pro_price >= 0), vat_rate INTEGER NOT NULL DEFAULT 19 CHECK (vat_rate BETWEEN 0 AND 100),
+  avg_cost INTEGER NOT NULL DEFAULT 0 CHECK (avg_cost >= 0),
+  min_stock INTEGER NOT NULL DEFAULT 0, max_stock INTEGER NOT NULL DEFAULT 0,
+  default_location_id INTEGER REFERENCES locations(id),
+  active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+) STRICT;
+CREATE TABLE product_units (
+  id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id), name TEXT NOT NULL,
+  factor INTEGER NOT NULL CHECK (factor > 0), price INTEGER CHECK (price >= 0), pro_price INTEGER CHECK (pro_price >= 0),
+  active INTEGER NOT NULL DEFAULT 1, UNIQUE (product_id, name)
+) STRICT;
+CREATE TABLE barcodes (
+  code TEXT PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id), unit_id INTEGER REFERENCES product_units(id)
+) STRICT;
+CREATE TABLE price_history (
+  id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id), field TEXT NOT NULL,
+  old_value INTEGER, new_value INTEGER, user_id INTEGER REFERENCES users(id), at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE sites (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, kind TEXT NOT NULL CHECK (kind IN ('shop','warehouse')),
+  width INTEGER NOT NULL, depth INTEGER NOT NULL) STRICT;
+CREATE TABLE racks (
+  id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL REFERENCES sites(id), code TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL DEFAULT '',
+  x INTEGER NOT NULL, y INTEGER NOT NULL, width INTEGER NOT NULL, depth INTEGER NOT NULL, height INTEGER NOT NULL,
+  rotation INTEGER NOT NULL DEFAULT 0 CHECK (rotation IN (0, 90)), bays INTEGER NOT NULL CHECK (bays BETWEEN 1 AND 40), levels INTEGER NOT NULL CHECK (levels BETWEEN 1 AND 12)
+) STRICT;
+CREATE TABLE locations (
+  id INTEGER PRIMARY KEY, site_id INTEGER NOT NULL REFERENCES sites(id), code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  rack_id INTEGER REFERENCES racks(id), bay INTEGER, level INTEGER, active INTEGER NOT NULL DEFAULT 1
+) STRICT;
+
+CREATE TABLE stock (
+  product_id INTEGER NOT NULL REFERENCES products(id), location_id INTEGER NOT NULL REFERENCES locations(id),
+  qty INTEGER NOT NULL, PRIMARY KEY (product_id, location_id)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE stock_movements (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, product_id INTEGER NOT NULL REFERENCES products(id),
+  location_id INTEGER NOT NULL REFERENCES locations(id), qty INTEGER NOT NULL CHECK (qty <> 0), type TEXT NOT NULL,
+  ref TEXT, unit_cost INTEGER NOT NULL, user_id INTEGER REFERENCES users(id), note TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX movements_product ON stock_movements(product_id, id);
+CREATE TRIGGER movements_no_update BEFORE UPDATE ON stock_movements BEGIN SELECT RAISE(ABORT, 'stock movements are append-only'); END;
+CREATE TRIGGER movements_no_delete BEFORE DELETE ON stock_movements BEGIN SELECT RAISE(ABORT, 'stock movements are append-only'); END;
+CREATE TRIGGER movements_apply AFTER INSERT ON stock_movements BEGIN
+  INSERT INTO stock (product_id, location_id, qty) VALUES (NEW.product_id, NEW.location_id, NEW.qty)
+  ON CONFLICT (product_id, location_id) DO UPDATE SET qty = qty + NEW.qty;
+END;
+
+CREATE TABLE operations (id TEXT PRIMARY KEY, kind TEXT NOT NULL, result TEXT NOT NULL, at TEXT NOT NULL) STRICT;
+
+CREATE TABLE adjustments (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, product_id INTEGER NOT NULL REFERENCES products(id), location_id INTEGER NOT NULL REFERENCES locations(id),
+  qty INTEGER NOT NULL, reason TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')),
+  user_id INTEGER NOT NULL REFERENCES users(id), decided_by INTEGER REFERENCES users(id), decided_at TEXT
+) STRICT;
+CREATE TABLE counts (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, location_id INTEGER NOT NULL REFERENCES locations(id),
+  status TEXT NOT NULL CHECK (status IN ('open','submitted','approved','rejected')),
+  user_id INTEGER NOT NULL REFERENCES users(id), decided_by INTEGER REFERENCES users(id), decided_at TEXT
+) STRICT;
+CREATE TABLE count_lines (
+  count_id INTEGER NOT NULL REFERENCES counts(id), product_id INTEGER NOT NULL REFERENCES products(id),
+  expected INTEGER NOT NULL, counted INTEGER NOT NULL CHECK (counted >= 0), at TEXT NOT NULL, PRIMARY KEY (count_id, product_id)
+) STRICT;
+
+CREATE TABLE suppliers (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, phone TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
+  tax_id TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1
+) STRICT;
+CREATE TABLE purchase_orders (
+  id INTEGER PRIMARY KEY, number TEXT NOT NULL UNIQUE, supplier_id INTEGER NOT NULL REFERENCES suppliers(id), at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('draft','approved','partial','received','cancelled')), note TEXT NOT NULL DEFAULT '',
+  user_id INTEGER NOT NULL REFERENCES users(id), approved_by INTEGER REFERENCES users(id)
+) STRICT;
+CREATE TABLE purchase_order_lines (
+  id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES purchase_orders(id), product_id INTEGER NOT NULL REFERENCES products(id),
+  unit_name TEXT NOT NULL, factor INTEGER NOT NULL, qty INTEGER NOT NULL CHECK (qty > 0), unit_cost INTEGER NOT NULL CHECK (unit_cost >= 0),
+  received INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE receipts (
+  id INTEGER PRIMARY KEY, number TEXT NOT NULL UNIQUE, supplier_id INTEGER NOT NULL REFERENCES suppliers(id), order_id INTEGER REFERENCES purchase_orders(id),
+  doc_number TEXT, at TEXT NOT NULL, extra_cost INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id),
+  UNIQUE (supplier_id, doc_number)
+) STRICT;
+CREATE TABLE receipt_lines (
+  id INTEGER PRIMARY KEY, receipt_id INTEGER NOT NULL REFERENCES receipts(id), product_id INTEGER NOT NULL REFERENCES products(id),
+  location_id INTEGER NOT NULL REFERENCES locations(id), unit_name TEXT NOT NULL, factor INTEGER NOT NULL, qty INTEGER NOT NULL, unit_cost INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE customers (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '', tax_id TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL CHECK (kind IN ('individual','pro')), credit_limit INTEGER NOT NULL DEFAULT 0 CHECK (credit_limit >= 0),
+  note TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+) STRICT;
+/* Money owed. Customers: positive = the customer owes us. Suppliers: positive = we owe the supplier. */
+CREATE TABLE ledger (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, customer_id INTEGER REFERENCES customers(id), supplier_id INTEGER REFERENCES suppliers(id),
+  type TEXT NOT NULL, amount INTEGER NOT NULL, ref TEXT, note TEXT NOT NULL DEFAULT '', user_id INTEGER REFERENCES users(id),
+  CHECK ((customer_id IS NULL) <> (supplier_id IS NULL))
+) STRICT;
+CREATE INDEX ledger_customer ON ledger(customer_id);
+CREATE INDEX ledger_supplier ON ledger(supplier_id);
+CREATE TRIGGER ledger_no_update BEFORE UPDATE ON ledger BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
+CREATE TRIGGER ledger_no_delete BEFORE DELETE ON ledger BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
+
+CREATE TABLE cash_sessions (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), opened_at TEXT NOT NULL, opening INTEGER NOT NULL CHECK (opening >= 0),
+  closed_at TEXT, expected INTEGER, counted INTEGER, note TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE UNIQUE INDEX one_open_session ON cash_sessions(user_id) WHERE closed_at IS NULL;
+CREATE TABLE cash_movements (
+  id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES cash_sessions(id), at TEXT NOT NULL, type TEXT NOT NULL,
+  amount INTEGER NOT NULL, ref TEXT, note TEXT NOT NULL DEFAULT ''
+) STRICT;
+
+CREATE TABLE sales (
+  id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, doc_type TEXT NOT NULL CHECK (doc_type IN ('ticket','invoice')), at TEXT NOT NULL,
+  customer_id INTEGER REFERENCES customers(id), project TEXT NOT NULL DEFAULT '', stamp INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL,
+  credit INTEGER NOT NULL DEFAULT 0, user_id INTEGER NOT NULL REFERENCES users(id), offline INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX sales_at ON sales(at);
+CREATE TABLE sale_lines (
+  id INTEGER PRIMARY KEY, sale_id TEXT NOT NULL REFERENCES sales(id), product_id INTEGER REFERENCES products(id), label TEXT NOT NULL,
+  unit_name TEXT NOT NULL, factor INTEGER NOT NULL, qty INTEGER NOT NULL CHECK (qty > 0), list_price INTEGER NOT NULL, unit_price INTEGER NOT NULL CHECK (unit_price >= 0),
+  total INTEGER NOT NULL, vat_rate INTEGER NOT NULL, unit_cost INTEGER NOT NULL
+) STRICT;
+CREATE INDEX sale_lines_sale ON sale_lines(sale_id);
+CREATE INDEX sale_lines_product ON sale_lines(product_id);
+CREATE TABLE payments (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, direction TEXT NOT NULL CHECK (direction IN ('in','out')), sale_id TEXT REFERENCES sales(id),
+  customer_id INTEGER REFERENCES customers(id), supplier_id INTEGER REFERENCES suppliers(id),
+  method TEXT NOT NULL CHECK (method IN ('cash','card','transfer','cheque','bill')), amount INTEGER NOT NULL CHECK (amount > 0),
+  reference TEXT NOT NULL DEFAULT '', due_date TEXT, status TEXT NOT NULL CHECK (status IN ('done','pending','bounced')), user_id INTEGER NOT NULL REFERENCES users(id)
+) STRICT;
+CREATE INDEX payments_at ON payments(at);
+CREATE TABLE returns (
+  id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, sale_id TEXT NOT NULL REFERENCES sales(id), at TEXT NOT NULL, total INTEGER NOT NULL,
+  refund TEXT NOT NULL CHECK (refund IN ('cash','credit')), user_id INTEGER NOT NULL REFERENCES users(id)
+) STRICT;
+CREATE TABLE return_lines (
+  id INTEGER PRIMARY KEY, return_id TEXT NOT NULL REFERENCES returns(id), sale_line_id INTEGER NOT NULL REFERENCES sale_lines(id),
+  qty INTEGER NOT NULL CHECK (qty > 0), total INTEGER NOT NULL, restocked INTEGER NOT NULL
+) STRICT;
+CREATE TABLE drafts (
+  id INTEGER PRIMARY KEY, number TEXT NOT NULL UNIQUE, kind TEXT NOT NULL CHECK (kind IN ('quote','hold')), at TEXT NOT NULL, customer_id INTEGER REFERENCES customers(id),
+  total INTEGER NOT NULL, cart TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), closed INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE expenses (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, category TEXT NOT NULL, amount INTEGER NOT NULL CHECK (amount > 0), note TEXT NOT NULL DEFAULT '',
+  from_till INTEGER NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id)
+) STRICT;
+CREATE TABLE missed_sales (id INTEGER PRIMARY KEY, at TEXT NOT NULL, label TEXT NOT NULL, product_id INTEGER REFERENCES products(id), qty INTEGER, user_id INTEGER NOT NULL REFERENCES users(id)) STRICT;
+
+INSERT INTO sites VALUES (1, 'Magasin', 'shop', 1200, 800), (2, 'Dépôt', 'warehouse', 2000, 1200);
+INSERT INTO locations (id, site_id, code) VALUES (1, 1, 'MAGASIN'), (2, 2, 'DEPOT');
+`];
