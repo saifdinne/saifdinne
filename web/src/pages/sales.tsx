@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { dropWaiting, post, sendWaiting, uid, useApi, useWaiting, type Row } from '../api.ts';
+import { dropWaiting, post, touch, sendWaiting, uid, useApi, useWaiting, type Row } from '../api.ts';
 import { Invoice, Ticket } from '../print.tsx';
+import { useShopPrint } from './printing.tsx';
 import { Badge, dateTime, dt, Empty, Field, FormModal, Loading, METHODS, Num, Page, qt, qu, Tabs, today, useAction, useSession } from '../ui.tsx';
 
 export function Sales() {
@@ -33,9 +34,11 @@ export function SalePage() {
   const { can, print } = useSession();
   const { data: s, error } = useApi(`/sales/${id}`);
   const [returning, setReturning] = useState(false);
+  const { run, busy } = useAction();
+  const sendPrint = useShopPrint();
   if (!s) return <Page title="Vente"><Loading error={error} /></Page>;
   const returnable = s.lines.some((l: Row) => l.returned < l.qty);
-  return <Page title={s.number} actions={<><button onClick={() => print(<Ticket sale={s} shop={s.shop} />, 'ticket')}>Ticket</button>{s.doc_type === 'invoice' && <button onClick={() => print(<Invoice sale={s} shop={s.shop} title="Facture" />, 'a4')}>Imprimer la facture</button>}{can('sales.return') && returnable && <button className="primary" onClick={() => setReturning(true)}>Faire un retour</button>}</>}>
+  return <Page title={s.number} actions={<><button disabled={busy} onClick={() => run(() => touch ? sendPrint(s.id, 'ticket') : print(<Ticket sale={s} shop={s.shop} />, 'ticket'))}>Ticket</button>{s.doc_type === 'invoice' && <button disabled={busy} onClick={() => run(() => touch ? sendPrint(s.id, 'invoice') : print(<Invoice sale={s} shop={s.shop} title="Facture" />, 'a4'))}>Imprimer la facture</button>}{can('sales.return') && returnable && <button className="primary" onClick={() => setReturning(true)}>Faire un retour</button>}</>}>
     <p style={{ marginBottom: 16 }}>{dateTime(s.at)}, par {s.user}. {s.customer_id ? <Link to={`/clients/${s.customer_id}`}>{s.customer}</Link> : 'Client de passage'}{s.project && `, chantier ${s.project}`}. {s.offline === 1 && <Badge tone="warn">Faite hors connexion</Badge>}</p>
     <div className="sheet scroll"><table><thead><tr><th>Article</th><th className="r">Quantité</th><th className="r">Prix</th><th className="r">Total</th></tr></thead><tbody>{s.lines.map((l: Row) => <tr key={l.id}><td>{l.product_id ? <Link to={`/articles/${l.product_id}`}>{l.label}</Link> : l.label}{l.returned > 0 && <span className="sub warn">Repris : {qt(l.returned)}</span>}</td><td className="r">{qu(l.qty, l.unit_name)}</td><td className="r">{dt(l.unit_price)}{l.unit_price < l.list_price && <span className="sub">au lieu de {dt(l.list_price)}</span>}</td><td className="r">{dt(l.total)}</td></tr>)}</tbody></table></div>
     <div className="cols"><section className="sheet"><header><h2>Montants</h2></header><div className="body"><dl className="kv">{s.vat.map((v: Row) => <Vat key={v.rate} v={v} />)}{s.stamp > 0 && <><dt>Timbre fiscal</dt><dd>{dt(s.stamp)}</dd></>}<dt><b>Total TTC</b></dt><dd><b>{dt(s.total)}</b></dd></dl></div></section>

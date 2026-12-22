@@ -3,12 +3,13 @@ import { createContext, useContext, useEffect, useId, useMemo, useRef, useState,
 import { createPortal } from 'react-dom';
 import type { Permission } from '../../shared/permissions.ts';
 import { formatMoney, formatQty, formatQtyUnit, normalize, parseMilli } from '../../shared/units.ts';
-import type { Me, Product, Settings } from './api.ts';
+import { touch, type Me, type Product, type Settings } from './api.ts';
+import { ScanButton, type Scanned } from './scan.tsx';
 import { findByCode, searchProducts } from './search.ts';
 
 export { formatMoney as dt, formatQty as qt, formatQtyUnit as qu };
 
-interface Session { user: NonNullable<Me['user']>; settings: Settings; can: (p: Permission) => boolean; toast: (text: string, bad?: boolean) => void; print: (node: ReactNode, page: 'ticket' | 'a4' | 'label') => void; reloadMe: () => void }
+interface Session { user: NonNullable<Me['user']>; settings: Settings; can: (p: Permission) => boolean; toast: (text: string, bad?: boolean) => void; print: (node: ReactNode, page: 'ticket' | 'a4' | 'label') => Promise<void>; securePort: number | null; reloadMe: () => void }
 export const SessionContext = createContext<Session>(null!);
 export const useSession = () => useContext(SessionContext);
 
@@ -104,13 +105,23 @@ export function Picker<T>({ items, render, onPick, placeholder, autoFocus, label
   </div>;
 }
 export function ProductPicker({ products, onPick, autoFocus, placeholder = 'Nom, référence ou code-barres' }: { products: Product[]; onPick: (p: Product, unitId: number | null) => void; autoFocus?: boolean; placeholder?: string }) {
-  return <Picker autoFocus={autoFocus} placeholder={placeholder} items={q => searchProducts(products, q, 30)} onPick={(p, q) => { const hit = findByCode(products, q); onPick(hit?.product ?? p, hit?.unitId ?? null); }}
-    render={p => <><b>{p.name}</b><span className="sub">{p.sku} · {formatQtyUnit(p.qty, p.baseUnit)}</span></>} />;
+  const scan = (code: string): Scanned => {
+    const hit = findByCode(products, code);
+    if (hit) onPick(hit.product, hit.unitId);
+    return hit ? { ok: true, text: hit.product.name, done: true } : { ok: false, text: `Code ${code} inconnu.` };
+  };
+  return <div className="with-scan"><Picker autoFocus={autoFocus && !touch} placeholder={placeholder} items={q => searchProducts(products, q, 30)} onPick={(p, q) => { const hit = findByCode(products, q); onPick(hit?.product ?? p, hit?.unitId ?? null); }}
+    render={p => <><b>{p.name}</b><span className="sub">{p.sku} · {formatQtyUnit(p.qty, p.baseUnit)}</span></>} /><ScanButton small label="Scanner un article" onCode={scan} /></div>;
 }
 export function LocationPicker({ locations, value, onChange, label = 'Emplacement' }: { locations: { id: number; code: string }[]; value: number | null; onChange: (id: number) => void; label?: string }) {
   const current = locations.find(l => l.id === value);
+  const scan = (code: string): Scanned => {
+    const l = locations.find(x => normalize(x.code) === normalize(code));
+    if (l) onChange(l.id);
+    return l ? { ok: true, text: l.code, done: true } : { ok: false, text: `${code} n'est pas un emplacement.` };
+  };
   const items = useMemo(() => (q: string) => locations.filter(l => normalize(l.code).includes(normalize(q))).slice(0, 40), [locations]);
-  return <div className="chosen">{current && <Loc code={current.code} />}<Picker label={label} placeholder={current ? 'Changer' : 'Code, ex. A01-02-N3'} items={items} render={l => <Loc code={l.code} />} onPick={l => onChange(l.id)} /></div>;
+  return <div className="chosen">{current && <Loc code={current.code} />}<Picker label={label} placeholder={current ? 'Changer' : 'Code, ex. A01-02-N3'} items={items} render={l => <Loc code={l.code} />} onPick={l => onChange(l.id)} /><ScanButton small label="Scanner un emplacement" onCode={scan} /></div>;
 }
 
 /** Bars for daily totals. One series, so the title names it and there is no legend. */

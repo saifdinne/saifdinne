@@ -33,6 +33,8 @@ Post '/setup' @{ name = 'Patron'; username = 'patron'; password = 'motdepasse'; 
 Post '/customers' @{ name = 'Client gardé'; kind = 'individual' } | Out-Null
 $owner = (Get-CimInstance Win32_Process -Filter "ProcessId = $((Mine)[0].Id)" | Invoke-CimMethod -MethodName GetOwnerSid).Sid
 Check ($owner -eq 'S-1-5-19') 'runs without administrator rights'
+Check ((Invoke-RestMethod 'https://127.0.0.1:3443/api/health' -SkipCertificateCheck).version -eq $version) 'the https address for phones answers'
+Check ((Get-NetFirewallRule -Name Rackwell | Get-NetFirewallPortFilter).LocalPort -contains '3443') 'phones may reach it'
 Check (Get-ChildItem $usb -Filter 'rackwell-*.db') 'second copy written'
 
 Mine | Stop-Process -Force

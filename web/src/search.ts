@@ -28,11 +28,13 @@ export function searchProducts(products: Product[], query: string, limit = 60): 
 }
 
 export function findByCode(products: Product[], text: string) {
-  const code = text.trim();
+  // The same 12-digit American code is also read as 13 digits with a zero in front.
+  const plain = (c: string) => (/^0\d{12}$/.test(c) ? c.slice(1) : c);
+  const code = plain(text.trim());
   if (!code) return null;
   for (const p of products) {
     if (!p.active) continue;
-    const b = p.barcodes.find(x => x.code === code);
+    const b = p.barcodes.find(x => plain(x.code) === code);
     if (b) return { product: p, unitId: b.unitId as number | null };
     if (p.sku.toLowerCase() === code.toLowerCase()) return { product: p, unitId: null };
   }

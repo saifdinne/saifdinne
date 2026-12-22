@@ -10,7 +10,9 @@ import * as auth from './auth.ts';
 import type { Backups } from './backup.ts';
 import * as catalog from './catalog.ts';
 import { AppError, audit, need, now, settings, today, type Ctx, type Db } from './db.ts';
+import { addresses } from './https.ts';
 import * as money from './money.ts';
+import { PAPERS, PrintQueue, type Paper } from './printing.ts';
 import * as purchases from './purchases.ts';
 import * as reports from './reports.ts';
 import * as sales from './sales.ts';
@@ -32,9 +34,11 @@ const username = z.string().trim().regex(/^[\w.-]{3,40}$/, "L'identifiant doit a
 const password = z.string().min(8, 'Le mot de passe doit avoir au moins 8 caractères.').max(200);
 const day = z.iso.date();
 
-export function buildApp(db: Db, opts: { dist?: string; backups?: Backups } = {}) {
+export function buildApp(db: Db, opts: { dist?: string; backups?: Backups; /** Port of the https address, once it is open. */ securePort?: number | null } = {}) {
   const app = Fastify({ bodyLimit: 8 * 1024 * 1024, forceCloseConnections: true });
   app.register(cookie);
+  const printing = new PrintQueue();
+  app.addHook('preClose', async () => printing.stop());
 
   app.setErrorHandler((err: any, req, reply) => {
     if (err instanceof AppError) return reply.code(err.status).send({ code: err.code, message: err.message });
@@ -45,7 +49,7 @@ export function buildApp(db: Db, opts: { dist?: string; backups?: Backups } = {}
   });
   app.addHook('onSend', async (_req, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff').header('X-Frame-Options', 'DENY').header('Referrer-Policy', 'same-origin')
-      .header('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-ancestors 'none'");
+      .header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-ancestors 'none'");
   });
 
   const setCookie = (reply: FastifyReply, token: string) =>
@@ -68,7 +72,7 @@ export function buildApp(db: Db, opts: { dist?: string; backups?: Backups } = {}
   app.get('/api/health', async () => { db.get('SELECT COUNT(*) FROM settings'); return { ok: true, version: VERSION }; });
   app.get('/api/me', async req => {
     const user = auth.userFromToken(db, req.cookies[COOKIE]);
-    return { setup: auth.needsSetup(db), user: user && { id: user.id, name: user.name, permissions: [...user.permissions] }, settings: user ? settings(db) : null };
+    return { setup: auth.needsSetup(db), user: user && { id: user.id, name: user.name, permissions: [...user.permissions] }, settings: user ? settings(db) : null, securePort: opts.securePort ?? null };
   });
   app.post('/api/setup', async (req, reply) => {
     const b = z.object({ name, username, password, shopName: name }).parse(req.body);
@@ -144,6 +148,11 @@ export function buildApp(db: Db, opts: { dist?: string; backups?: Backups } = {}
   get('/sales', (ctx, r) => { need(ctx, 'sales.sell'); return sales.listSales(ctx, day.parse(r.query.from ?? today()), day.parse(r.query.to ?? today()), String(r.query.q ?? '').slice(0, 100)); });
   get('/sales/:id', (ctx, r) => { need(ctx, 'sales.sell'); return sales.saleDetail(ctx, String(r.params.id)); });
   post('/returns', z.object({ id: opId, saleId: z.string(), refund: z.enum(['cash', 'credit']), lines: z.array(z.object({ saleLineId: id, qty, restock: z.boolean() })).min(1) }), (ctx, b) => sales.createReturn(ctx, b));
+  post('/print', z.object({ saleId: z.string().max(64), paper: z.enum(PAPERS) }), (ctx, b) => printing.add(ctx, b.saleId, b.paper));
+  app.get('/api/print/next', async (req, reply) => {
+    const papers = z.array(z.enum(PAPERS)).min(1).parse(String((req.query as { papers?: string }).papers ?? '').split(',')) as Paper[];
+    return { job: await printing.next(ctxOf(req), papers, stop => reply.raw.once('close', stop)) };
+  });
   get('/drafts', ctx => sales.listDrafts(ctx));
   post('/drafts', z.object({ id: opId, kind: z.enum(['quote', 'hold']), customerId: id.nullable(), total: amount, cart: z.array(z.any()).max(300) }), (ctx, b) => sales.saveDraft(ctx, b));
   post('/drafts/:id/close', none, (ctx, _b, p) => sales.closeDraft(ctx, num(p.id)));
@@ -165,7 +174,7 @@ export function buildApp(db: Db, opts: { dist?: string; backups?: Backups } = {}
     return {
       users: db.all('SELECT u.id, u.name, u.username, u.active, u.role_id AS roleId, r.name AS role FROM users u JOIN roles r ON r.id = u.role_id ORDER BY u.name'),
       roles: db.all('SELECT * FROM roles ORDER BY id').map(r => ({ ...r, permissions: JSON.parse(r.permissions) })),
-      permissions: PERMISSIONS, version: VERSION, backup: opts.backups?.status ?? null,
+      permissions: PERMISSIONS, version: VERSION, backup: opts.backups?.status ?? null, addresses: addresses(),
     };
   });
   get('/audit', (ctx, r) => {

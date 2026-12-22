@@ -20,8 +20,8 @@ export async function freePort() {
   return port;
 }
 /** The real program, in its own process, so it can be killed. */
-export async function start(t: TestContext, dir: string, port: number) {
-  const child = spawn(process.execPath, ['server/index.ts'], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', RACKWELL_DB: join(dir, 'rackwell.db'), RACKWELL_BACKUPS: '', RACKWELL_BACKUP_COPY: '' }, stdio: 'pipe' });
+export async function start(t: TestContext, dir: string, port: number, securePort = 0) {
+  const child = spawn(process.execPath, ['server/index.ts'], { env: { ...process.env, PORT: String(port), PORT_HTTPS: String(securePort), HOST: '127.0.0.1', RACKWELL_DB: join(dir, 'rackwell.db'), RACKWELL_BACKUPS: '', RACKWELL_BACKUP_COPY: '' }, stdio: 'pipe' });
   t.after(() => child.kill('SIGKILL'));
   let out = '';
   child.stdout.on('data', d => { out += d; });

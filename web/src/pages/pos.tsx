@@ -2,11 +2,13 @@ import { Minus, PauseCircle, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { lineTotal, normalize } from '../../../shared/units.ts';
-import { addWaiting, isOffline, post, uid, useApi, useCustomers, useProducts, type Customer, type Product, type Row, type SaleInput } from '../api.ts';
+import { addWaiting, isOffline, post, touch, uid, useApi, useCustomers, useProducts, type Customer, type Product, type Row, type SaleInput } from '../api.ts';
 import { Invoice, Ticket } from '../print.tsx';
+import { ScanButton, type Scanned } from '../scan.tsx';
 import { findByCode, searchProducts } from '../search.ts';
 import { dateTime, dt, Empty, Field, FormModal, Loading, Loc, METHODS, Modal, Num, Picker, qt, qu, useAction, useSession } from '../ui.tsx';
 import { CustomerForm } from './customers.tsx';
+import { useShopPrint } from './printing.tsx';
 
 export interface CartLine { key: string; productId: number | null; unitId: number | null; label: string; qty: number | null; /** Set only when someone typed a price. */ price: number | null }
 
@@ -37,6 +39,7 @@ export function Pos({ banner }: { banner: boolean }) {
   const [done, setDone] = useState<{ sale: Row; change: number; invoice: boolean; offline: boolean } | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const { run, busy } = useAction();
+  const sendPrint = useShopPrint();
   useEffect(() => { sessionStorage.setItem('cart', JSON.stringify(cart)); }, [cart]);
 
   const load = (d: Row) => { setCart(d.cart); setCustomer(customers?.find(c => c.id === d.customer_id) ?? null); setDraftId(d.id); setModal(null); };
@@ -62,6 +65,16 @@ export function Pos({ banner }: { banner: boolean }) {
     if (hit) { add(hit.product, hit.unitId); setQ(''); return; }
     if (/^\d{6,}$/.test(q.trim())) { toast(`Code-barres ${q.trim()} inconnu.`, true); search.current?.select(); return; }
     if (q.trim() && results[at]) { add(results[at]); search.current?.select(); }
+  };
+
+  const scan = (code: string): Scanned => {
+    const hit = products && findByCode(products, code);
+    if (!hit) return { ok: false, text: `Code ${code} inconnu. Cherchez l'article par son nom.` };
+    const { product: p, unitId } = hit;
+    if (!listPrice(p, unitId, pro) && !can('sales.discount')) return { ok: false, text: `« ${p.name} » n'a pas encore de prix de vente.` };
+    add(p, unitId);
+    const qty = (cart.find(l => l.productId === p.id && l.unitId === unitId && l.price == null)?.qty ?? 0) + 1000;
+    return { ok: true, text: `${p.name} : ${qu(qty, p.units.find(u => u.id === unitId)?.name ?? p.baseUnit)} dans le panier` };
   };
 
   const ready = cart.length > 0 && cart.every(l => l.qty && priceOf(l) >= 0);
@@ -112,10 +125,11 @@ export function Pos({ banner }: { banner: boolean }) {
   return <>
     <div className={banner ? 'pos with-banner' : 'pos'}>
       <section className="pos-find" data-view={view}>
-        <div className="pos-search"><Search size={21} /><input ref={search} autoFocus aria-label="Chercher un article ou scanner un code" placeholder="Chercher ou scanner un article" value={q} autoComplete="off" enterKeyHint="search"
+        <div className="pos-search"><Search size={21} /><input ref={search} autoFocus={!touch} aria-label="Chercher un article ou scanner un code" placeholder="Chercher ou scanner un article" value={q} autoComplete="off" enterKeyHint="search"
           onChange={e => { setQ(e.target.value); setAt(0); }}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); enter(); } else if (e.key === 'ArrowDown') { e.preventDefault(); setAt(Math.min(at + 1, results.length - 1)); } else if (e.key === 'ArrowUp') { e.preventDefault(); setAt(Math.max(at - 1, 0)); } else if (e.key === 'Escape') setQ(''); }} /></div>
         <div className="pos-tools">
+          <ScanButton onCode={scan} />
           <button onClick={() => setModal('misc')}>Article divers</button>
           <button onClick={() => setModal('holds')}><PauseCircle size={17} />En attente{holds.length > 0 && <span className="count">{holds.length}</span>}</button>
           <button onClick={() => setModal('missed')}>Demande non servie</button>
@@ -166,7 +180,10 @@ export function Pos({ banner }: { banner: boolean }) {
     {done && <Modal title={done.offline ? 'Vente gardée sur cet appareil' : 'Vente enregistrée'} onClose={() => setDone(null)}>
       {done.change > 0 ? <div className="due"><span>Monnaie à rendre</span><b>{dt(done.change)}</b></div> : <div className="due"><span>Total</span><b>{dt(done.sale.total)}</b></div>}
       <p className="sub" style={{ marginTop: 10 }}>{done.offline ? 'Elle sera envoyée dès que le serveur répondra. Gardez cette page ouverte.' : done.sale.number}{done.sale.credit > 0 && ` · ${dt(done.sale.credit)} ajoutés au compte du client`}</p>
-      <footer>{done.invoice && !done.offline ? <button onClick={() => navigate(`/ventes/${done.sale.id}`)}>Voir la facture</button> : <button onClick={() => print(<Ticket sale={done.sale} shop={settings} />, 'ticket')}>Imprimer le ticket</button>}<button className="primary" autoFocus onClick={() => { setDone(null); setTimeout(() => search.current?.focus(), 0); }}>Client suivant</button></footer>
+      <footer>{touch ? <>
+        {done.offline ? <span className="sub">Le ticket s'imprimera depuis « Ventes », une fois la vente envoyée.</span> : <button disabled={busy} onClick={() => run(() => sendPrint(done.sale.id, 'ticket'))}>Imprimer le ticket</button>}
+        {done.invoice && !done.offline && <button disabled={busy} onClick={() => run(() => sendPrint(done.sale.id, 'invoice'))}>Imprimer la facture</button>}
+      </> : done.invoice && !done.offline ? <button onClick={() => navigate(`/ventes/${done.sale.id}`)}>Voir la facture</button> : <button onClick={() => print(<Ticket sale={done.sale} shop={settings} />, 'ticket')}>Imprimer le ticket</button>}<button className="primary" autoFocus onClick={() => { setDone(null); if (!touch) setTimeout(() => search.current?.focus(), 0); }}>Client suivant</button></footer>
     </Modal>}
   </>;
 }

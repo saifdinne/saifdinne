@@ -82,3 +82,18 @@ A shop PC will be slower, but there is wide room. Volume is not a reason to leav
 A shop has nobody to repair a failed update on a Saturday morning. The Windows package contains Node.js and every library, so installing needs no internet. The installer keeps the old version and its data, starts the new one, asks it for its version, and goes back if there is no answer. Each change to the installer is tested on a real Windows machine in CI, including with a version broken on purpose.
 
 *Not chosen:* Docker, because Docker Desktop is one more thing to maintain on a shop PC; automatic updates, because the owner should choose the moment.
+
+## 12. Phones scan over https with a certificate made in the shop
+
+Browsers block the camera on plain `http`. The main PC makes its own certificate and answers on a second port. Phones show a warning, which is the cost of having no domain name, no account and no internet dependency.
+
+*Not chosen:* a public certificate, because it needs a domain name and internet to renew; installing an authority on each phone, because whoever copies its key could imitate any site for those phones.
+*Revisit when:* the warning bothers the staff in daily use.
+
+## 13. Phones print through a page left open on a PC
+
+A phone asks for a document, and a browser window on the PC that has the printer prints it. This works with any printer Windows knows, for 80 mm tickets and A4 invoices, with the layouts that already exist.
+
+*Cost:* that window must stay open and signed in. Requests are kept in memory only, because a sale can always be printed again.
+*Not chosen:* sending commands straight to a receipt printer. It needs no window, but it depends on the model and does not help with A4 invoices.
+*Revisit when:* the shop has its printers, if the window proves unreliable.

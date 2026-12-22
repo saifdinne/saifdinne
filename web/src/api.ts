@@ -2,12 +2,13 @@ import { get, set } from 'idb-keyval';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { Product } from '../../server/catalog.ts';
 import type { Settings } from '../../server/db.ts';
+import type { Paper, PrintJob } from '../../server/printing.ts';
 import type { SaleInput } from '../../server/sales.ts';
 import type { Permission } from '../../shared/permissions.ts';
 
 export type { Product, SaleInput, Settings };
 export type Row = Record<string, any>;
-export interface Me { setup: boolean; user: { id: number; name: string; permissions: Permission[] } | null; settings: Settings | null }
+export interface Me { setup: boolean; securePort?: number | null; user: { id: number; name: string; permissions: Permission[] } | null; settings: Settings | null }
 export interface Customer { id: number; name: string; phone: string; address: string; taxId: string; kind: 'individual' | 'pro'; creditLimit: number; note: string; active: boolean; balance: number }
 
 export class ApiError extends Error {
@@ -19,11 +20,15 @@ export const isOffline = (e: unknown) => e instanceof ApiError && e.code === 'of
 /** crypto.randomUUID only exists on https and localhost; phones reach the shop PC over plain http. */
 export const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
 
-async function request(method: string, path: string, body?: unknown) {
+/** A phone or a tablet: it scans with its camera and prints on the printer of the shop. */
+export const touch = matchMedia('(pointer: coarse)').matches;
+
+async function request(method: string, path: string, body?: unknown, stop?: AbortSignal) {
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, { method, signal: AbortSignal.timeout(12_000), ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
-  } catch {
+    res = await fetch(`/api${path}`, { method, signal: AbortSignal.any([AbortSignal.timeout(12_000), ...(stop ? [stop] : [])]), ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+  } catch (e) {
+    if (stop?.aborted) throw e;
     setOnline(false);
     throw new ApiError('offline', 'Le serveur Rackwell ne répond pas. Vérifiez que le poste principal est allumé.');
   }
@@ -53,6 +58,11 @@ export async function post<T = Row>(path: string, body: unknown = {}): Promise<T
   refresh();
   return data;
 }
+
+/** Nothing changes in the data, so these do not make the screens load again. */
+export const sendToPrinter = (saleId: string, paper: Paper) => request('POST', '/print', { saleId, paper }) as Promise<{ ready: boolean }>;
+export const fetchPrintJob = async (papers: string, stop: AbortSignal) => (await request('GET', `/print/next?papers=${papers}`, undefined, stop)).job as PrintJob | null;
+export const fetchSale = (id: string) => request('GET', `/sales/${id}`) as Promise<Row>;
 
 /** Loads data and reloads it after every change. With `keep`, the last copy is used when offline. */
 export function useApi<T = Row>(path: string | null, keep = false) {
