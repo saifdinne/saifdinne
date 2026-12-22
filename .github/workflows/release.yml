@@ -1,0 +1,24 @@
+# Publishes a version: set it in package.json, then push the matching tag, such as v0.2.0.
+name: Release
+on:
+  push: { tags: ['v*'] }
+permissions:
+  contents: read
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag must match package.json
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+      - uses: actions/download-artifact@v8
+        with: { name: windows, path: package }
+      - run: cd package && sha256sum *.zip > SHA256SUMS.txt
+      - run: gh release create "$GITHUB_REF_NAME" package/* --verify-tag --generate-notes
+        env: { GH_TOKEN: '${{ github.token }}' }

@@ -43,5 +43,5 @@ export const normalize = (text: string) =>
 /** "3 pièces", "1 pièce", "12,5 m". Only plain one-word units take a plural. */
 export function formatQtyUnit(milli: number, unit: string): string {
   const plural = Math.abs(milli) >= 2 * ONE && /^\p{L}{3,}$/u.test(unit) && !/[sxz]$/.test(unit);
-  return `${formatQty(milli)}\u00a0${plural ? unit + (/eau$/.test(unit) ? 'x' : 's') : unit}`;
+  return `${formatQty(milli)}\u00a0${plural ? unit + (unit.endsWith('eau') ? 'x' : 's') : unit}`;
 }

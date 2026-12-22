@@ -1,15 +1,66 @@
 name: Check
-on: [push, pull_request]
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_call:
+  # New security notices appear without any change to the code.
+  schedule: [{ cron: '0 6 * * 1' }]
 permissions:
   contents: read
+concurrency:
+  group: check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  test:
+    name: Tests (${{ matrix.os }}, Node ${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, node: 22 }
+          - { os: ubuntu-latest, node: 24 }
+          - { os: windows-latest, node: 22 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ matrix.node }}', cache: npm }
       - run: npm ci
+      - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+  browser:
+    name: Browser tests, speed and known vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
       - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with: { name: screenshots, path: test-results, if-no-files-found: ignore }
+      - run: npm run volume
+      - run: npm audit --omit=dev --audit-level=high
+  windows:
+    name: Windows package and installer
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - run: ./windows/package.ps1
+      - run: ./windows/test.ps1
+      - name: Show the program log
+        if: failure()
+        run: Get-Content "$env:ProgramData\Rackwell\journaux\rackwell.log" -Tail 60 -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v7
+        with: { name: windows, path: package/*.zip, retention-days: 14 }

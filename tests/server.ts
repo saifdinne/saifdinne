@@ -1,0 +1,43 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { TestContext } from 'node:test';
+
+export function folder(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'rackwell-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  return dir;
+}
+export async function freePort() {
+  const s = createServer().listen(0, '127.0.0.1');
+  await once(s, 'listening');
+  const { port } = s.address() as AddressInfo;
+  s.close();
+  await once(s, 'close');
+  return port;
+}
+/** The real program, in its own process, so it can be killed. */
+export async function start(t: TestContext, dir: string, port: number) {
+  const child = spawn(process.execPath, ['server/index.ts'], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', RACKWELL_DB: join(dir, 'rackwell.db'), RACKWELL_BACKUPS: '', RACKWELL_BACKUP_COPY: '' }, stdio: 'pipe' });
+  t.after(() => child.kill('SIGKILL'));
+  let out = '';
+  child.stdout.on('data', d => { out += d; });
+  child.stderr.on('data', d => { out += d; });
+  for (let i = 0; !out.includes('Rackwell est prêt'); i++) {
+    if (i > 200 || child.exitCode !== null) throw new Error(`Not started: ${out}`);
+    await new Promise(r => setTimeout(r, 50));
+  }
+  let cookie = '';
+  const post = async (path: string, body: object) => {
+    const r = await fetch(`http://127.0.0.1:${port}/api${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body) });
+    cookie = r.headers.get('set-cookie')?.split(';')[0] ?? cookie;
+    if (!r.ok) throw new Error(await r.text());
+    return r.json();
+  };
+  const get = async (path: string) => { const r = await fetch(`http://127.0.0.1:${port}/api${path}`, { headers: { cookie } }); if (!r.ok) throw new Error(await r.text()); return r.json(); };
+  const kill = async () => { child.kill('SIGKILL'); if (child.exitCode === null && child.signalCode === null) await once(child, 'exit'); };
+  return { get, post, kill };
+}
