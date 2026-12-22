@@ -6,19 +6,13 @@ This is a first version. It has not been used in a real shop yet. Read [Before r
 
 ## Try it
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) once. On Windows, in PowerShell:
+You need [Node.js](https://nodejs.org) 22.18 or later. Check with `node -v`; `npm install` stops with a message if it is too old. After changing the Node.js version, delete the `node_modules` folder and run `npm install` again.
 
 ```
-winget install --id=astral-sh.uv -e
+npm install
+npm run build
+npm run demo
 ```
-
-Close PowerShell, open it again in this folder, and run:
-
-```
-uv run rackwell.py
-```
-
-This installs the right Node.js version inside the folder, then the libraries, and starts the demo. Nothing else on the computer changes, and it does not matter which Node.js version is already there. The first run needs the internet.
 
 Open http://localhost:3000 and sign in as `patron` (administrator) or `vendeur` (employee), password `demo1234`. All demo data is invented and is recreated at each start.
 
@@ -58,7 +52,7 @@ powershell -ExecutionPolicy Bypass -File installer.ps1 -Restaurer rackwell-2026-
 
 ### Without the package
 
-On Linux or macOS, or to run from the source: `uv run rackwell.py start`. With your own Node.js 22.18 or later, `npm ci`, `npm run build` and `npm start` do the same. `npm run restore` lists the backups and `npm run restore -- <file>` restores one, with Rackwell stopped.
+On Linux or macOS, or to run from the source: `npm ci`, `npm run build`, then `npm start`. `npm run restore` lists the backups and `npm run restore -- <file>` restores one, with Rackwell stopped.
 
 | Variable | Default | Use |
 |---|---|---|
@@ -97,8 +91,6 @@ Reservations, serial numbers and warranties, online access, several shops, Arabi
 ## Development
 
 `npm run dev:server` and `npm run dev:web` start the server and the interface with reload.
-
-These commands use your own Node.js. Put `uv run` in front to use the one from uv. `uv run rackwell.py test` runs the code checks, `npm test` and the build.
 
 | Command | Checks |
 |---|---|

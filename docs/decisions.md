@@ -82,9 +82,3 @@ A shop PC will be slower, but there is wide room. Volume is not a reason to leav
 A shop has nobody to repair a failed update on a Saturday morning. The Windows package contains Node.js and every library, so installing needs no internet. The installer keeps the old version and its data, starts the new one, asks it for its version, and goes back if there is no answer. Each change to the installer is tested on a real Windows machine in CI, including with a version broken on purpose.
 
 *Not chosen:* Docker, because Docker Desktop is one more thing to maintain on a shop PC; automatic updates, because the owner should choose the moment.
-
-## 12. uv prepares the environment, Node.js runs the program
-
-uv manages Python programs, and Rackwell is not one. It can still install Node.js, through the `nodejs-wheel` package on PyPI, at a version fixed in `uv.lock`. So one command gives every computer the same Node.js, which removes the most common installation problem. The libraries still come from npm and `package-lock.json`.
-
-*Cost:* `nodejs-wheel` is maintained by its own author, not by the Node.js project, so it is only used to run from the source. The shop package contains the official Node.js, and npm keeps working without uv.
