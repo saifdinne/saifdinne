@@ -21,22 +21,24 @@ test('every confirmed sale survives when the program is killed in the middle of 
   const confirmed: string[] = [], sent: string[] = [];
   for (let round = 0; round < 3; round++) {
     let running = true;
+    // Killed after a number of sales, not after a time: a slow disk must not change what is tested.
+    const enough = Promise.withResolvers<void>(), target = confirmed.length + 12;
     const till = async (name: string) => {
       for (let i = 0; running; i++) {
         const id = `vente-${round}-${name}-${i}`;
         sent.push(id);
-        try { await server.post('/sales', sale(id)); confirmed.push(id); } catch { return; }
+        try { await server.post('/sales', sale(id)); confirmed.push(id); } catch (e) { if (running) enough.reject(e); return; }
+        if (confirmed.length >= target) enough.resolve();
       }
     };
     const tills = ['a', 'b', 'c', 'd'].map(till);
-    await new Promise(r => setTimeout(r, 250));
-    await server.kill();
+    await enough.promise;
     running = false;
+    await server.kill();
     await Promise.all(tills);
     server = await start(t, dir, port);
     await server.post('/login', account);
   }
-  assert.ok(confirmed.length > 30, `only ${confirmed.length} sales`);
   // The tills send again what they are not sure about. Nothing may be counted twice.
   for (const id of new Set([...sent.filter(id => !confirmed.includes(id)), ...confirmed.slice(-5)])) await server.post('/sales', sale(id));
   await server.kill();
