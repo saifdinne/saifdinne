@@ -15,15 +15,18 @@ export const paths = () => {
 /** Photos of documents, in a folder of their own for each database, so that the demo never mixes with the shop. */
 export const photosOf = (file: string) => join(dirname(file), `${basename(file, '.db')}-documents`);
 
-/** Writes a checked copy of a database. The target only appears once it is complete. */
 export interface PageCopy { from: string[]; to: string; restore?: boolean }
+/** The document a lost photo belongs to. */
+export interface MissingPhoto { id: number; at: string; number: string; supplier: string | null }
 
-export const snapshot = (source: string, target: string, photos?: PageCopy) => new Promise<void>((done, failed) => {
+/** Writes a checked copy of a database. The target only appears once it is complete. Then copies the photos, and returns those that are lost. */
+export const snapshot = (source: string, target: string, photos?: PageCopy) => new Promise<MissingPhoto[]>((done, failed) => {
+  let missing: MissingPhoto[] = [];
   new Worker(new URL('./backup-worker.ts', import.meta.url), { workerData: { source, target, photos } })
-    .on('error', failed).on('exit', code => (code ? failed(new Error(`Copie interrompue (${code})`)) : done()));
+    .on('message', m => { missing = m; }).on('error', failed).on('exit', code => (code ? failed(new Error(`Copie interrompue (${code})`)) : done(missing)));
 });
 
-export interface BackupStatus { at: string | null; problems: string[]; second: boolean }
+export interface BackupStatus { at: string | null; problems: string[]; second: boolean; /** Not an alarm: the data is safe, and a photo lost for good would keep it ringing. */ missing: MissingPhoto[] }
 
 export class Backups {
   status: BackupStatus;
@@ -36,7 +39,7 @@ export class Backups {
     this.file = file;
     this.dir = dir;
     this.second = second;
-    this.status = { at: null, problems: [], second: !!second };
+    this.status = { at: null, problems: [], second: !!second, missing: [] };
   }
 
   /** One file per day, refreshed at each call. Calls made together share one copy. */
@@ -50,7 +53,7 @@ export class Backups {
       mkdirSync(this.dir, { recursive: true });
       const target = join(this.dir, `rackwell-${today()}.db`);
       const pages = join(this.dir, basename(photosOf(this.file)));
-      await snapshot(this.file, target, { from: [photosOf(this.file)], to: pages });
+      this.status.missing = await snapshot(this.file, target, { from: [photosOf(this.file)], to: pages });
       prune(this.dir);
       this.status.at = now();
       const disk = statfsSync(this.dir);
@@ -59,7 +62,7 @@ export class Backups {
         // Not created when missing: an unplugged USB disk must be noticed, not replaced by a folder on this disk.
         if (!existsSync(this.second)) throw new Error(`Dossier introuvable : ${this.second}`);
         const copy = join(this.second, basename(target));
-        await snapshot(target, copy, { from: [pages], to: join(this.second, basename(pages)) });
+        await snapshot(target, copy, { from: [pages, photosOf(this.file)], to: join(this.second, basename(pages)) });
         prune(this.second);
       } catch (e) {
         console.error(now(), 'La deuxième copie a échoué :', e);

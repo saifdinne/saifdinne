@@ -119,13 +119,13 @@ test('leaving a mobile invoice immediately saves its corrected number', async t 
   await page.getByRole('button', { name: 'Tout est arrivé' }).click();
   const confirm = page.getByRole('button', { name: "Valider l'entrée en stock" });
   // Reproduce a missing header value independently of the local OCR build.
-  const ht = page.getByLabel(/^Total HT/);
-  await ht.fill('');
-  await ht.blur();
+  const ttc = page.getByLabel(/^Total TTC/);
+  await ttc.fill('');
+  await ttc.blur();
   assert.ok(await confirm.isDisabled());
   await page.getByRole('button', { name: 'Vérifier les totaux' }).click();
-  await ht.fill('1197,300');
-  await ht.blur();
+  await ttc.fill('1424,787');
+  await ttc.blur();
   page.once('dialog', dialog => dialog.dismiss());
   await confirm.click();
   await server.post('/login', account);
@@ -155,5 +155,26 @@ test('two PDF pages stay together in one draft without posting stock', async t =
   const papers = await server.get('/documents') as { status: string }[];
   assert.deepEqual(papers.map(p => p.status), ['open']);
   assert.deepEqual(await server.get('/products'), []);
+  assert.deepEqual(errors, []);
+});
+
+test('an invoice whose total differs is accepted only with a reason, and the debt follows the paper', async t => {
+  const { page, server, shoot, errors } = await shop(t, { width: 1280, height: 900 });
+  await shoot({ ...delivery, title: 'FACTURE', head: [['N°', 'FA7036'], ['Date', '14/03/2026'], ['Client', '77']], rows: delivery.rows.slice(0, 1), totals: [['Total HT', '592,000'], ['Total TVA', '112,480'], ['Total TTC', '704,480']], end: 'Facture' });
+  const row = page.getByRole('group', { name: 'Ligne 1' });
+  await row.getByRole('button', { name: "Créer l'article" }).click();
+  await page.getByRole('dialog').getByRole('button', { name: "Créer l'article" }).click();
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await row.getByRole('combobox', { name: 'Emplacement' }).fill('MAG');
+  await row.getByRole('option', { name: 'MAGASIN' }).click();
+  await page.getByRole('button', { name: 'Tout est arrivé' }).click();
+  const confirm = page.getByRole('button', { name: "Valider l'entrée en stock" });
+  assert.ok(await confirm.isDisabled());
+  await page.getByLabel(/^Pourquoi accepter cet écart/).fill('Remise accordée');
+  page.once('dialog', dialog => { assert.match(dialog.message(), /Écart accepté/); return dialog.accept(); });
+  await confirm.click();
+  await page.locator('.notice.good').getByText(/Entré en stock : BR-/).waitFor();
+  await server.post('/login', account);
+  assert.equal((await server.get('/suppliers') as { balance: number }[])[0]!.balance, 704_480);
   assert.deepEqual(errors, []);
 });

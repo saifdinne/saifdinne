@@ -10,35 +10,15 @@ export interface Word { text: string; confidence: number; x0: number; y0: number
 export interface TextLine { x0: number; y0: number; x1: number; y1: number }
 export interface Page { width: number; height: number; words: Word[]; /** Baselines, to follow a page that is not flat. */ baselines: TextLine[] }
 export interface ReadLine { ref: string; label: string; qty: number | null; price: number | null; amount: number | null; vat: number | null; box: Box }
-export interface Reading { kind: DocKind | null; number: string; date: string | null; ttc: boolean; lines: ReadLine[]; totals: Totals; text: string }
-/** Where a quantity should stand on the page when it was not read, to look closer. */
-export type Gap = Omit<Word, 'text' | 'confidence'>;
+export interface Reading { kind: DocKind | null; number: string; date: string | null; ttc: boolean; lines: ReadLine[]; totals: Totals; /** Transport, FODEC and other amounts printed near the totals, to be proven by them. */ charges?: number[]; text: string; /** Written across the page, often by hand. For the person who checks, never used as a figure. */ across?: string[] }
 
 interface Num { value: number; x0: number; x1: number; v: number; word: Word; decimals: number }
-interface Row {
-  v: number; words: Word[]; nums: Num[];
-  /** Figures that the reader itself doubts. Often right, they count only where arithmetic proves them. */
-  faint: Num[];
-}
+interface Row { v: number; words: Word[]; nums: Num[] }
 
 const RATES = [0, 7, 13, 19];
 const mid = (a: number, b: number) => (a + b) / 2;
 const median = (list: number[]) => [...list].sort((a, b) => a - b)[list.length >> 1] ?? 0;
 const plain = (t: string) => normalize(t).replace(/[^a-z0-9% ]/g, '');
-
-/** Words of two readings of the same page. The second one fills the gaps of the first, and wins where it is clearly surer. */
-export function mergeWords(first: Word[], second: Word[]): Word[] {
-  const area = (w: Word) => (w.x1 - w.x0) * (w.y1 - w.y0);
-  const shared = (a: Word, b: Word) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)) / Math.min(area(a), area(b));
-  let out = [...first];
-  for (const w of second) {
-    if (w.confidence < 50) continue;
-    const same = out.filter(o => shared(o, w) > 0.3);
-    const whole = same.length > 1 && w.confidence > 60 && same.every(o => o.y1 - o.y0 > (w.y1 - w.y0) * 0.5) && same.map(o => o.text).join('').length >= w.text.length - 1;
-    if (!same.length || whole || same.every(o => o.confidence < w.confidence - 15)) out = [...out.filter(o => !same.includes(o)), w];
-  }
-  return out;
-}
 
 /** Least squares for y = a + b·t. */
 function line(points: [number, number][]) {
@@ -61,12 +41,17 @@ function steady(points: [number, number][], tolerance: number) {
 
 /** Gives each word the height its line has in the middle of the page, so that words of one printed line share it. */
 function straighten(page: Page, lean: number, bend: number) {
-  const slopes = page.baselines.filter(b => b.x1 - b.x0 > page.width * 0.07).map(b => [mid(b.y0, b.y1), (b.y1 - b.y0) / (b.x1 - b.x0)] as [number, number]).filter(s => Math.abs(s[1]) < 0.4);
-  const fit = slopes.length ? steady(slopes, 0.03) : { a: 0, b: 0 };
+  const lines = page.baselines.filter(b => b.x1 - b.x0 > page.width * 0.04).map(b => ({ x: mid(b.x0, b.x1), y: mid(b.y0, b.y1), long: b.x1 - b.x0, slope: (b.y1 - b.y0) / (b.x1 - b.x0) })).filter(l => Math.abs(l.slope) < 0.4);
+  // Paper bends, so the lines nearby tell the slope at a place, the long ones more than the short ones.
+  const slopeAt = (x: number, y: number) => {
+    let sum = 0, all = 0;
+    for (const l of lines) { const dx = (l.x - x) / (page.width * 0.12), dy = (l.y - y) / (page.width * 0.1), k = l.long * (Math.exp(-(dx * dx + dy * dy) / 2) + 1e-6); sum += k * l.slope; all += k; }
+    return all ? sum / all : 0;
+  };
   return (w: Word) => {
     let y = mid(w.y0, w.y1), x = mid(w.x0, w.x1);
     const step = (page.width / 2 - x) / 8;
-    for (let i = 0; i < 8; i++) { y += step * (fit.a + fit.b * y + lean + bend * (x / page.width - 0.5)); x += step; }
+    for (let i = 0; i < 8; i++) { y += step * (slopeAt(x, y) + lean + bend * (x / page.width - 0.5)); x += step; }
     return y;
   };
 }
@@ -96,17 +81,14 @@ function numbers(words: Word[], v: number): Num[] {
 function toRows(page: Page, lean = 0, bend = 0): { rows: Row[]; size: number; level: (w: Word) => number } {
   const size = median(page.words.filter(w => w.confidence > 80 && w.text.length > 2).map(w => w.y1 - w.y0)) || 20;
   const level = straighten(page, lean, bend);
-  const words = page.words.filter(w => (w.confidence > 25 || NUMBER.test(clean(w.text))) && w.y1 - w.y0 > size * 0.35 && w.y1 - w.y0 < size * 4 && /[\p{L}\d%°]/u.test(w.text)).map(w => ({ w, v: level(w) })).sort((a, b) => a.v - b.v);
+  const words = page.words.filter(w => w.confidence > 25 && w.y1 - w.y0 > size * 0.35 && w.y1 - w.y0 < size * 4 && /[\p{L}\d%°]/u.test(w.text)).map(w => ({ w, v: level(w) })).sort((a, b) => a.v - b.v);
   const groups: { v: number; list: { w: Word; v: number }[] }[] = [];
   for (const x of words) {
     const g = groups.at(-1);
     if (g && x.v - g.v < size * 0.55) { g.list.push(x); g.v = median(g.list.map(l => l.v)); } else groups.push({ v: x.v, list: [x] });
   }
   return {
-    size, level, rows: groups.map(g => {
-      const all = g.list.map(l => l.w).sort((a, b) => a.x0 - b.x0), words = all.filter(w => w.confidence > 25);
-      return { v: g.v, words, nums: numbers(words, g.v), faint: words.length < all.length ? numbers(all, g.v).filter(n => all.some(w => w.confidence <= 25 && w.x0 >= n.x0 && w.x1 <= n.x1)) : [] };
-    }),
+    size, level, rows: groups.map(g => { const words = g.list.map(l => l.w).sort((a, b) => a.x0 - b.x0); return { v: g.v, words, nums: numbers(words, g.v) }; }),
   };
 }
 
@@ -144,7 +126,7 @@ const LEANS = Array.from({ length: 17 }, (_, i) => (i - 8) / 100), BENDS = [-0.1
 
 const HEADER: [string, RegExp][] = [['unit', /^\(?unite/], ['label', /desi|libel|article$|produit/], ['ref', /^ref|reference|^code/], ['qty', /^q(te|ua|t)/], ['vat', /tva/], ['cut', /rem/], ['amount', /montant|total/], ['price', /^p ?u|prix/]];
 
-export function readPage(page: Page): Reading & { gaps: Gap[] } {
+export function readPage(page: Page): Reading {
   const { rows, size } = bestRows(page);
   const text = rows.map(r => r.words.map(w => w.text).join(' ')).join('\n');
 
@@ -160,7 +142,7 @@ export function readPage(page: Page): Reading & { gaps: Gap[] } {
   const body = rows.filter(r => r.v > top && !isTotal(r) && !near.includes(r));
   const found = body.map(r => ({ r, t: triples(r.nums) }));
   const candidates = found.flatMap(f => f.t.map(t => ({ ...t, r: f.r })));
-  if (!candidates.length) return { ...headOf(rows, size, top || page.height / 2), ttc: false, lines: [], totals: readTotals(rows, null), text, gaps: [] };
+  if (!candidates.length) return { ...headOf(rows, size, top || page.height / 2), ttc: false, lines: [], ...readTotals(rows, null), text };
   const wide = page.width * 0.035;
   const alike = (a: Triple & { r: Row }, b: Triple & { r: Row }) => Math.abs(a.qty.x1 - b.qty.x1) < wide * 1.6 && Math.abs(a.price.x1 - b.price.x1) < wide * 1.6 && Math.abs(a.amount.x1 - b.amount.x1) < wide * 1.6 && !a.cut === !b.cut;
   const score = (a: Triple & { r: Row }) => new Set(candidates.filter(b => alike(a, b)).map(b => b.r)).size + a.amount.x1 / page.width / 4 + a.price.x1 / page.width / 8;
@@ -176,11 +158,11 @@ export function readPage(page: Page): Reading & { gaps: Gap[] } {
 
   const first = Math.min(...team.map(t => t.r.v)), last = Math.max(...team.map(t => t.r.v));
   const pitch = team.length > 1 ? (last - first) / Math.max(1, new Set(team.map(t => t.r)).size - 1) : size * 2;
-  const lines: (ReadLine & { row: Row; gap: Gap | null })[] = [], used = new Set<Num>();
+  const lines: (ReadLine & { row: Row })[] = [], used = new Set<Num>();
   let end = false;
   for (const r of rows) {
     if (end || r.v <= top || near.includes(r)) continue;
-    if (isTotal(r) && r.v > first) { end = true; continue; }
+    if (r.v > first && (isTotal(r) || (CHARGES.test(label(r)) && r.nums.length === 1))) { end = true; continue; }
     const taken: Num[] = [];
     const amount = comma(pick(r, at.amount, taken), lead.amount); if (amount) taken.push(amount);
     const price = comma(pick(r, at.price, taken), lead.price); if (price) taken.push(price);
@@ -194,14 +176,7 @@ export function readPage(page: Page): Reading & { gaps: Gap[] } {
       const under = title.get('unit');
       const { ref, label } = names(under ? words.filter(w => w.x0 < under.x0 - size * 0.5) : words, title.get('label'), size);
       const net = price ? (cut ? Math.round(price.value * (1 - cut.value / 100_000)) : price.value) : null;
-      let gap: Gap | null = null;
-      if (!qty && price && amount) {
-        // Follow the line through the price and the amount back to the column of the quantities.
-        const a = price.word, b = amount.word, right = at.qty.a + at.qty.b * r.v, lean = (mid(b.y0, b.y1) - mid(a.y0, a.y1)) / (mid(b.x0, b.x1) - mid(a.x0, a.x1));
-        const y = mid(a.y0, a.y1) + lean * (right - mid(a.x0, a.x1));
-        gap = { x0: Math.max(0, right - size * 4), x1: right + size * 0.7, y0: Math.max(0, y - size * 0.9), y1: y + size * 0.9 };
-      }
-      lines.push({ row: r, gap, ref, label, qty: qty?.value ?? null, price: net, amount: amount?.value ?? null, vat: vat ? vat.value / 1000 : null, box: boxOf(r, page, size) });
+      lines.push({ row: r, ref, label, qty: qty?.value ?? null, price: net, amount: amount?.value ?? null, vat: vat ? vat.value / 1000 : null, box: boxOf(r, page, size) });
     } else if (lines.length && gap < pitch * 0.95 && gap < size * 3 && words.length && !r.nums.some(n => n.decimals === 3)) {
       // A long name goes on under the first line.
       const prev = lines.at(-1)!;
@@ -210,8 +185,8 @@ export function readPage(page: Page): Reading & { gaps: Gap[] } {
     }
   }
 
-  // On a bent page a figure can slip to the row beside, and the reader can doubt a right one. It comes back only when it makes the line add up.
-  const loose = rows.filter(r => r.v > top && !near.includes(r)).flatMap(r => [...r.nums, ...r.faint]).filter(n => !used.has(n));
+  // On a bent page a figure can slip to the row beside. It comes back only when it makes the line add up.
+  const loose = rows.filter(r => r.v > top && !near.includes(r)).flatMap(r => r.nums).filter(n => !used.has(n));
   for (const l of lines) {
     if ([l.qty, l.price, l.amount].filter(v => v == null).length !== 1) continue;
     const role = l.qty == null ? 'qty' : l.price == null ? 'price' : 'amount';
@@ -221,15 +196,14 @@ export function readPage(page: Page): Reading & { gaps: Gap[] } {
   }
 
   const sum = lines.reduce((a, l) => a + (l.amount ?? 0), 0);
-  const totals = readTotals(rows, lines.every(l => l.amount != null) ? sum : null);
+  const { totals, charges } = readTotals(rows, lines.every(l => l.amount != null) ? sum : null);
   const close = (v: number | null) => v != null && Math.abs(v - sum) <= Math.max(3, lines.length * 2);
   const over = near.flatMap(r => r.words).filter(w => /ttc/.test(plain(w.text)) && Math.abs(w.x1 - at.amount.a - at.amount.b * rows[head]!.v) < page.width * 0.08);
   const ttc = close(totals.ht) ? false : close(totals.ttc) || close(totals.ttc == null ? null : totals.ttc - (totals.stamp ?? 0)) || (over.length > 0 && !close(totals.ht));
   const rate = totals.ht && totals.vat != null ? RATES.find(v => Math.abs((totals.ht! * v) / 100 - totals.vat!) <= Math.max(5, lines.length * 2)) : undefined;
   return {
-    ...headOf(rows, size, top || first), ttc, totals, text,
-    gaps: lines.flatMap(l => (l.gap && l.qty == null ? [l.gap] : [])),
-    lines: lines.map(({ row: _row, gap: _gap, ...l }) => ({ ...l, vat: l.vat ?? rate ?? null })),
+    ...headOf(rows, size, top || first), ttc, totals, charges, text,
+    lines: lines.map(({ row: _row, ...l }) => ({ ...l, vat: l.vat ?? rate ?? null })),
   };
 }
 
@@ -257,12 +231,13 @@ function boxOf(r: Row, page: Page, size: number): Box {
 }
 
 const TOTAL: [keyof Totals, RegExp][] = [['stamp', /timbre/], ['ttc', /ttc|payer/], ['vat', /(total|montant).*tva|^tva/], ['ht', /(total|net|montant).* h\.?t|h\.?t.* net/]];
+const CHARGES = /\b(transport|port|fodec|frais|livraison)\b/;
 const label = (r: Row) => normalize(r.words.filter(w => w.confidence > 40).map(w => w.text).join(' '));
 const isTotal = (r: Row) => /(total|net).*(h\.?t|ttc|tva|payer)|net a payer|timbre|base h\.?t/.test(label(r)) && r.words.filter(w => /\p{L}{2}/u.test(w.text)).length <= 9 && triples(r.nums).length === 0;
 
 /** The totals at the bottom. They are kept only as printed; whether they agree is checked elsewhere. */
-function readTotals(rows: Row[], sum: number | null): Totals {
-  const seen: Record<keyof Totals, number[]> = { ht: [], vat: [], stamp: [], ttc: [] };
+function readTotals(rows: Row[], sum: number | null): { totals: Totals; charges: number[] } {
+  const seen: Record<keyof Totals, number[]> = { ht: [], vat: [], stamp: [], ttc: [] }, charges: number[] = [];
   const from = rows.findIndex(r => triples(r.nums).length);
   for (const r of rows.slice(from + 1)) {
     if (triples(r.nums).length) continue;
@@ -273,12 +248,13 @@ function readTotals(rows: Row[], sum: number | null): Totals {
       for (const w of items.filter(w => w.x1 < n.x0).reverse()) { if (r.nums.some(m => m !== n && m.decimals > 0 && m.x0 <= w.x0 && m.x1 >= w.x0)) break; if (w.confidence > 40) before.unshift(w.text); }
       const words = normalize(before.join(' '));
       if (/brut/.test(words)) continue;
+      if (CHARGES.test(words) && !/total|ttc/.test(words)) { if (n.value) charges.push(n.value); continue; }
       const key = TOTAL.find(([, re]) => re.test(words))?.[0];
       if (key) seen[key].push(n.value);
     }
   }
   // Printed amounts that add up recognise each other, even when the page is too bent to match them with their titles.
-  const rest = rows.slice(rows.findLastIndex(r => triples(r.nums).length) + 1).flatMap(r => [...r.nums, ...r.faint]).filter(n => n.decimals === 3).map(n => n.value);
+  const rest = rows.slice(rows.findLastIndex(r => triples(r.nums).length) + 1).flatMap(r => r.nums).filter(n => n.decimals === 3).map(n => n.value);
   const stamps = [...new Set([...seen.stamp, 0])];
   // Without their titles, they must also agree with the lines: a table of VAT adds up too.
   const fits = (ht: number, all: number) => sum != null && (Math.abs(ht - sum) <= 10 || Math.abs(all - sum) <= 10);
@@ -289,7 +265,7 @@ function readTotals(rows: Row[], sum: number | null): Totals {
     return sure;
   };
   const sure = addUp(rest, rest, rest, false) ?? addUp(seen.ttc, seen.ht, seen.vat, true);
-  return sure ?? { ht: seen.ht.at(-1) ?? null, vat: seen.vat.at(-1) ?? null, stamp: seen.stamp.at(-1) ?? null, ttc: seen.ttc.at(-1) ?? null };
+  return { totals: sure ?? { ht: seen.ht.at(-1) ?? null, vat: seen.vat.at(-1) ?? null, stamp: seen.stamp.at(-1) ?? null, ttc: seen.ttc.at(-1) ?? null }, charges };
 }
 
 const KINDS: [DocKind, RegExp][] = [['credit', /\bavoir\b/g], ['delivery', /bon de livraison|\bb\.? ?l\.? ?n|\bbl ?\d{2,}/g], ['order', /bon de commande/g], ['quote', /\bdevis\b|facture pro ?forma/g], ['invoice', /\bfacture\b(?! pro)/g]];
@@ -312,15 +288,19 @@ function headOf(rows: Row[], size: number, top: number): Pick<Reading, 'kind' | 
     if (!Number.isNaN(Date.parse(iso)) && new Date(iso).toISOString().startsWith(iso)) { date = iso; break; }
   }
   // The number is just below or to the right of its title.
-  const marks = above.filter(x => /^(numero|n[°o]|num)$/.test(normalize(clean(x.w.text)).replace(/[.:]/g, '')) || /^n°/i.test(x.w.text));
+  const page = above.filter(x => /^page$/i.test(clean(x.w.text)));
+  const marks = above.filter(x => (/^(numero|n[°o]|num)$/.test(normalize(clean(x.w.text)).replace(/[.:]/g, '')) || /^n°/i.test(x.w.text))
+    && !page.some(p => Math.abs(p.v - x.v) < size && x.w.x0 > p.w.x0 && x.w.x0 - p.w.x1 < size * 2));
   const codes = above.filter(x => x.w.confidence > 45 && /^[A-Z]{0,5}[-/]?\d[\d/-]{2,14}$/i.test(clean(x.w.text)) && !/\d{2}[/.-]\d{2}[/.-]\d{2}/.test(x.w.text));
   let number = '', near = Infinity;
   for (const m of marks) for (const c of codes) {
     const dx = mid(c.w.x0, c.w.x1) - mid(m.w.x0, m.w.x1), dy = c.v - m.v;
-    if (dy < -size * 1.5 || dy > size * 5 || dx < -size * 5) continue;
-    const d = Math.hypot(dx, dy * (Math.abs(dy) < size * 1.5 ? 1 : 1.3));
+    if (dy < -size || dy > size * 5 || dx < -size * 5) continue;
+    const d = Math.hypot(dx, Math.abs(dy) < size * 0.8 ? 0 : dy * 2);
     if (d < near && d < size * 16) { near = d; number = clean(c.w.text); }
   }
+  // Written against its title, as in N°0147.
+  if (!number) number = above.map(x => /^n[°o]\W*(\d[\d/-]{1,14})$/i.exec(x.w.text)?.[1]).find(t => t) ?? '';
   // Or it announces itself, as in BL1234.
   if (!number) number = codes.map(c => clean(c.w.text)).find(t => /^(BL|FA|FC|FV|DE|DV|AV)[-/]?\d{3,}$/i.test(t)) ?? '';
   // Many programs number their papers by kind: BL1234, DE250001.

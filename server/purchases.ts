@@ -87,6 +87,8 @@ export interface ReceiveInput {
   id: string; supplierId: number; orderId: number | null; docNumber: string; extraCost: number;
   /** Stamp duty of the supplier's invoice: owed, but not part of the cost of the goods. */
   stamp?: number;
+  /** Internal only: VAT on the charges, and the difference with the total of the invoice. Owed, but not a cost. */
+  apart?: number;
   /** Internal only. The public receipt endpoint never accepts computed amounts. */
   review?: string[];
   lines: { productId: number; unitId: number | null; orderLineId?: number | null; qty: number; /** Null: the price of the order. */ unitCost: number | null; locationId: number; /** Rate printed on the document. Without it, the rate of the article. */ vatRate?: number | null; reviewed?: { net: number; gross: number; factor: number } }[];
@@ -160,7 +162,7 @@ function record(ctx: Ctx, input: ReceiveInput, doc: string | null, lines: Return
   const { db } = ctx;
   const goods = lines.reduce((a, l) => a + l.ht, 0);
   const vat = (id: number) => db.get('SELECT vat_rate FROM products WHERE id = ?', id)!.vat_rate as number;
-  const total = lines.reduce((a, l) => a + (l.reviewed?.gross ?? withVat(l.ht, l.vatRate ?? vat(l.productId))), 0) + input.extraCost + (input.stamp ?? 0);
+  const total = lines.reduce((a, l) => a + (l.reviewed?.gross ?? withVat(l.ht, l.vatRate ?? vat(l.productId))), 0) + input.extraCost + (input.stamp ?? 0) + (input.apart ?? 0);
   const number = nextNumber(db, 'BR');
   const id = db.insert('INSERT INTO receipts (number, supplier_id, order_id, doc_number, at, extra_cost, total, user_id) VALUES (?,?,?,?,?,?,?,?)',
     number, input.supplierId, input.orderId, doc, now(), input.extraCost, total, userId);
@@ -192,7 +194,7 @@ export function pendingReceipts(ctx: Ctx) {
     FROM pending_receipts r JOIN suppliers s ON s.id = r.supplier_id JOIN users u ON u.id = r.user_id LEFT JOIN purchase_orders o ON o.id = r.order_id WHERE r.status = 'pending' ORDER BY r.id`).map(({ input, reasons, paper, ...r }) => {
     const draft = JSON.parse(input) as ReceiveInput;
     const total = prices && paper && draft.lines.every(l => l.reviewed)
-      ? draft.lines.reduce((a, l) => a + l.reviewed!.gross, draft.extraCost + (draft.stamp ?? 0)) : null;
+      ? draft.lines.reduce((a, l) => a + l.reviewed!.gross, draft.extraCost + (draft.stamp ?? 0) + (draft.apart ?? 0)) : null;
     return {
       ...r, id: r.id as number, reasons: prices ? JSON.parse(reasons) as string[] : [],
       documentId: prices ? paper : null, total,

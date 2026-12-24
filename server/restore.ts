@@ -3,7 +3,7 @@
  *   npm run restore                 lists the backups
  *   npm run restore -- <file>       restores one; the replaced database is kept beside it
  */
-import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { paths, photosOf, snapshot } from './backup.ts';
@@ -26,12 +26,17 @@ const incoming = `${file}.restauration`;
 const pages = photosOf(file);
 const from = [join(dirname(source), basename(pages)), join(dirname(source), 'rackwell-documents')];
 if (process.argv[3]) from.unshift(resolve(process.argv[3]));
-await snapshot(source, incoming, { from, to: pages, restore: true }).catch(e => stop(`Cette sauvegarde ne peut pas être utilisée : ${e.message}`));
+const missing = await snapshot(source, incoming, { from, to: pages, restore: true }).catch(e => { rmSync(incoming, { force: true }); return stop(`Cette sauvegarde ne peut pas être utilisée : ${e.message}`); });
 const aside = `${file}.remplacee-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}`;
 for (const end of ['', '-wal', '-shm']) if (existsSync(file + end)) renameSync(file + end, aside + end);
 renameSync(incoming, file);
 console.log(`Base restaurée depuis ${source}.`);
 if (existsSync(aside)) console.log(`L'ancienne base est gardée ici : ${aside}`);
+if (missing.length) {
+  console.log(`\nToutes les données sont là, mais ${missing.length} photo(s) de documents sont introuvables ou abîmées :`);
+  for (const m of missing) console.log(`  ${m.at.slice(0, 10)}  ${m.number || `document ${m.id}`}${m.supplier ? `, ${m.supplier}` : ''}`);
+  console.log(`Si vous retrouvez leur dossier (${basename(pages)}), copiez ses fichiers dans ${pages}`);
+}
 
 function inUse() {
   try {

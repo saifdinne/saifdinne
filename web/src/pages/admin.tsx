@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { post, useApi, type Row } from '../api.ts';
-import { Badge, dateTime, Empty, Field, FormModal, Loading, LocationPicker, Num, Page, Tabs, useAction, useSession } from '../ui.tsx';
+import { Badge, date, dateTime, Empty, Field, FormModal, Loading, LocationPicker, Num, Page, Tabs, useAction, useSession } from '../ui.tsx';
 
 export const ACTIONS: Record<string, string> = { create: 'Création', update: 'Modification', save: 'Enregistrement', import: 'Import', transfer: 'Déplacement', adjust: 'Écart signalé', approve: 'Validation', reject: 'Refus', approved: 'Approbation', cancelled: 'Annulation', receive: 'Réception', submit: 'Envoi pour accord', return: 'Retour', pay: 'Paiement fournisseur', payment: 'Paiement client', open: 'Ouverture', close: 'Fermeture', cleared: 'Paiement confirmé', bounced: 'Impayé', download: 'Téléchargement', confirm: 'Validation', dismiss: 'Suppression' };
 const ENTITIES: Record<string, string> = { product: 'article', sale: 'vente', user: 'utilisateur', role: 'rôle', settings: 'réglages', cash: 'caisse', customer: 'client', supplier: 'fournisseur', order: 'commande', receipt: 'réception', adjustment: 'écart', count: 'inventaire', rack: 'rayon', site: 'site', expense: 'dépense', payment: 'paiement', backup: 'sauvegarde', document: 'document' };
@@ -35,6 +35,7 @@ function Shop({ data }: { data: Row }) {
       <Field label="Timbre fiscal par facture" hint="À confirmer avec votre comptable"><Num money value={f.stampDuty} onChange={v => setF({ ...f, stampDuty: v ?? 0 })} /></Field></div></section>
   </div><div className="actions" style={{ margin: '18px 0' }}><button className="primary" disabled={busy}>Enregistrer les réglages</button></div></form>
     <section className="sheet"><header><h2>Sauvegarde</h2><a className="button" href="/api/backup" download>Télécharger la base seule</a></header><div className="body"><p>Les photos des factures sont conservées dans le dossier des documents à côté des sauvegardes. Copiez ce dossier avec la base sur votre disque de secours. Le téléchargement seul ne contient aucune photo.</p>{data.backup?.at && <p>Dernière copie vérifiée : {dateTime(data.backup.at)}.</p>}{data.backup?.problems.map((p: string) => <p key={p} className="bad">{p}</p>)}
+      {data.backup?.missing.length > 0 && <details><summary>{data.backup.missing.length} photo(s) de documents introuvables. Toutes les données sont bien sauvegardées.</summary><ul>{data.backup.missing.map((m: Row) => <li key={m.id}><Link to={`/achats/documents/${m.id}`}>{m.number || `Document ${m.id}`}</Link>{m.supplier && `, ${m.supplier}`}, {date(m.at)}</li>)}</ul></details>}
       {data.backup?.second ? "Une copie est faite chaque heure, sur le poste principal et sur le deuxième disque. Un fichier par jour est gardé 30 jours." : "Une copie est faite chaque heure sur le poste principal ; un fichier par jour est gardé 30 jours. Téléchargez-en une chaque semaine sur une clé USB ou un autre ordinateur : si le poste tombe en panne, ses copies sont perdues avec lui."}</div></section>
     <p className="sub">Rackwell {data.version}</p></>;
 }

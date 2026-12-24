@@ -5,10 +5,10 @@ import { test, type TestContext } from 'node:test';
 import { Documents } from '../server/documents.ts';
 import type { Ctx, Row } from '../server/db.ts';
 import { decideReceipt, listOrders, listSuppliers, saveOrder, setOrderStatus } from '../server/purchases.ts';
-import { mergeWords, readPage, type Reading, type Word } from '../server/reading.ts';
+import { findBoxes, spell } from '../server/ocr-shapes.ts';
+import { readPage, type Reading, type Word } from '../server/reading.ts';
 import { listDrafts } from '../server/sales.ts';
 import { actionsFor, checkTotals, emptyDraft, emptyLine, lineProblem, resembling, type Draft } from '../shared/documents.ts';
-import { flatten } from '../shared/photo.ts';
 import { DT, uid, world } from './helpers.ts';
 import { folder } from './server.ts';
 
@@ -29,7 +29,7 @@ function desk(t: TestContext) {
   /** Photographs a paper and waits until it is read. */
   const shoot = async (r: Reading | Error, documentId: number | null = null) => {
     queue.push(r);
-    const { id } = docs.addPage(w.admin, { id: uid(), documentId, photo: photo(++n), clean: photo(0) });
+    const { id } = docs.addPage(w.admin, { id: uid(), documentId, photo: photo(++n) });
     await new Promise(done => setImmediate(done));
     return id;
   };
@@ -131,7 +131,7 @@ test('a delivery that differs from its order waits, and can be corrected after a
 test('the same paper, two people, a stopped program and a failed reading lose nothing', async t => {
   const { db, dir, docs, shoot, edit, admin, employee, product, confirm } = desk(t);
   const id = await shoot(read());
-  const again = docs.addPage(employee, { id: uid(), documentId: null, photo: photo(1), clean: photo(0) });
+  const again = docs.addPage(employee, { id: uid(), documentId: null, photo: photo(1) });
   assert.deepEqual(again, { id, known: true });
   const { version, draft } = docs.detail(admin, id);
   docs.save(admin, id, version, draft);
@@ -164,7 +164,7 @@ test('photos show purchase prices, so a role without them sees no document', asy
   assert.ok(existsSync(join(dir, file)));
   for (const go of [() => docs.list(porter), () => docs.detail(porter, id), () => docs.photo(porter, file), () => docs.photo(admin, '../rackwell.db')]) assert.throws(go);
   assert.equal(docs.photo(employee, file), join(dir, file));
-  assert.throws(() => docs.addPage(admin, { id: uid(), documentId: null, photo: Buffer.from('<svg/>'), clean: photo(0) }), /pas lisible/);
+  assert.throws(() => docs.addPage(admin, { id: uid(), documentId: null, photo: Buffer.from('<svg/>') }), /pas lisible/);
 });
 
 test('the arithmetic points at a wrong figure and never replaces it', () => {
@@ -196,10 +196,6 @@ test('columns are found by what they multiply to, on a tilted page and without t
   const r = readPage(tilted(rows));
   assert.deepEqual(r.lines.map(l => [l.ref, l.label, l.qty, l.price, l.amount]), [['AB100', 'TUBE 16X18', 15_000, 70_000, 1_050_000], ['AB200', 'CARRELAGE', 88_000, 30_000, 2_640_000], ['AB300', 'LAVABO', null, 120_000, 1_440_000]]);
   assert.deepEqual([r.ttc, r.totals.ttc, r.kind], [true, 5_130_000, null]);
-  // The place to look closer is where that quantity should stand: in its column, at the height of its line there.
-  const [gap] = r.gaps;
-  assert.equal(r.gaps.length, 1);
-  assert.ok(gap!.x0 < 1068 && gap!.x1 > 1100 && gap!.x1 < 1200 && gap!.y0 < 770 && gap!.y1 > 798, JSON.stringify(gap));
   assert.deepEqual(readPage({ width: 2000, height: 2800, words: [], baselines: [] }).lines, []);
 });
 test('on curled paper, whose short lines look level, each article still gets its own figures', () => {
@@ -211,18 +207,6 @@ test('on curled paper, whose short lines look level, each article still gets its
   const r = readPage({ ...page, baselines: page.baselines.map(b => ({ ...b, y1: b.y0 })) });
   assert.deepEqual(r.lines.map(l => [l.ref, l.label, l.qty, l.price, l.amount]), [['EV10', 'EVIER', 5_000, 180_500, 902_500], ['EV20', 'SIPHON', 4_000, 17_250, 69_000], ['EV30', 'COLONNE', 2_000, 105_040, 210_080]]);
 });
-test('a figure that the reader doubts is used only when it is proven', () => {
-  const page = tilted([
-    [600, [['EV10', 200], ['EVIER', 440], ['5,00', 1100], ['180,500', 1400], ['902,500', 1800]]],
-    [660, [['EV20', 200], ['SIPHON', 440], ['4,00', 1100], ['17,250', 1400], ['69,000', 1800]]],
-    [1500, [['Total', 1300], ['HT', 1380], ['971,500', 1800]]], [1560, [['Total', 1300], ['TVA', 1380], ['184,585', 1800]]], [1620, [['Total', 1300], ['TTC', 1380], ['1156,085', 1800]]],
-  ]);
-  const doubt = (text: string, becomes = text) => ({ ...page, words: page.words.map(w => (w.text === text ? { ...w, text: becomes, confidence: 0 } : w)) });
-  assert.equal(readPage(doubt('971,500')).totals.ht, 971_500);
-  assert.equal(readPage(doubt('971,500', '977,500')).totals.ht, null);
-  assert.equal(readPage(doubt('4,00')).lines[1]!.qty, 4_000);
-  assert.equal(readPage(doubt('4,00', '9,00')).lines[1]!.qty, null);
-});
 test('a comma that was not seen does not make a price a thousand times higher', () => {
   const rows = (price: string, amount: string): Parameters<typeof tilted>[0] => [
     [600, [['EV10', 200], ['EVIER', 440], ['5', 1100], ['180,500', 1400], ['902,500', 1800]]],
@@ -230,10 +214,27 @@ test('a comma that was not seen does not make a price a thousand times higher', 
   ];
   for (const [p, a] of [['17250', '17250'], ['17,250', '17250'], ['17250', '17,250']] as const) assert.deepEqual(readPage(tilted(rows(p, a))).lines.map(l => [l.price, l.amount])[1], [17_250, 17_250]);
 });
-test('two readings of a page complete each other, and shadows disappear', () => {
-  const w = (text: string, confidence: number, x0: number, x1: number): Word => ({ text, confidence, x0, x1, y0: 0, y1: 20 });
-  assert.deepEqual(mergeWords([w('ENCA', 80, 0, 40), w('STRABLE', 80, 42, 110), w('5,00', 90, 200, 240)], [w('ENCASTRABLE', 85, 0, 110), w('8,00', 60, 200, 240), w('19', 90, 300, 320)]).map(x => x.text), ['5,00', 'ENCASTRABLE', '19']);
-  const gray = new Uint8Array(200 * 100).map((_, i) => (i % 200 < 100 ? 90 : 230));
-  const flat = flatten(gray, 200, 100);
-  assert.ok(Math.abs(flat[50 * 200 + 30]! - flat[50 * 200 + 170]!) < 5);
+test('rows are followed on paper that bends one way on the left and the other on the right', () => {
+  const at = (x: number, y: number) => y - 45 * (1 - (x / 1000 - 1) ** 2), rows = [600, 640, 680, 720, 760].map((y, i) => [y, `EV${i}0`, `ARTICLE ${'ABCDE'[i]}`, String(i + 2), '10,500', `${((i + 2) * 10.5).toFixed(3).replace('.', ',')}`] as const);
+  const page = { width: 2000, height: 2800, words: [] as Word[], baselines: [] as { x0: number; y0: number; x1: number; y1: number }[] };
+  for (const [y, ...cells] of rows) cells.forEach((text, i) => {
+    const x0 = [100, 350, 1000, 1300, 1700][i]!, x1 = x0 + text.length * 16, m = at((x0 + x1) / 2, y);
+    page.words.push({ text, confidence: 95, x0, x1, y0: m - 13, y1: m + 13 });
+    page.baselines.push({ x0, x1, y0: at(x0, y), y1: at(x1, y) });
+  });
+  assert.deepEqual(readPage(page).lines.map(l => [l.ref, l.label, l.qty]), rows.map((r, i) => [r[1], r[2], (i + 2) * 1000]));
+});
+test('ink becomes slanted boxes, and scores become words with their place', () => {
+  const map = new Float32Array(200 * 100);
+  for (let x = 20; x < 180; x++) for (let d = -4; d <= 4; d++) map[Math.round(30 + x * 0.1 + d) * 200 + x] = 0.9;
+  map[90 * 200 + 5] = 0.9; // a speck
+  const [box, ...others] = findBoxes(map, 200, 100, 2, 2);
+  assert.equal(others.length, 0);
+  assert.ok(Math.abs(box!.x - 200) < 4 && Math.abs(box!.y - 80) < 4 && Math.abs(box!.sin - 0.1) < 0.02 && box!.w > 320 && box!.h > 18, JSON.stringify(box));
+
+  const alphabet = ['', '1', '2', ' '], steps = [1, 1, 0, 1, 3, 2, 0, 0], scores = new Float32Array(steps.length * 4);
+  steps.forEach((c, t) => { scores[t * 4 + c] = 1; });
+  const { words, confidence } = spell(scores, steps.length, 4, alphabet, 1);
+  assert.deepEqual(words.map(w => [w.text, w.from, w.to]), [['11', 0, 0.5], ['2', 0.625, 0.75]]);
+  assert.equal(confidence, 100);
 });

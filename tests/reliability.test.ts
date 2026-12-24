@@ -115,7 +115,7 @@ test('an update keeps the database from before it', t => {
   assert.equal(saved, 0);
 });
 
-test('invoice photos restore on a fresh machine and a missing photo blocks replacement', async t => {
+test('invoice photos restore on a fresh machine and a lost photo never blocks the data', async t => {
   const dir = folder(t), file = join(dir, 'shop.db'), dest = folder(t), second = folder(t);
   const db = new Db(file);
   const image = Buffer.from('synthetic photo content');
@@ -123,7 +123,7 @@ test('invoice photos restore on a fresh machine and a missing photo blocks repla
   mkdirSync(join(dir, 'shop-documents'));
   writeFileSync(join(dir, 'shop-documents', name), image);
   const user = db.insert("INSERT INTO users (username, name, password_hash, role_id, created_at) VALUES ('admin','Admin','none',1,'2026-01-01')");
-  const doc = db.insert("INSERT INTO documents (at, user_id, draft) VALUES ('2026-01-01',?,'{}')", user);
+  const doc = db.insert("INSERT INTO documents (at, user_id, draft, number, supplier_id) VALUES ('2026-01-01',?,'{}','F-7',?)", user, db.insert("INSERT INTO suppliers (name) VALUES ('Société Exemple')"));
   db.run("INSERT INTO document_pages(document_id,file,status) VALUES (?,?,'read')", doc, name);
   const backup = await new Backups({ file, dir: join(dir, 'backups'), second }).run();
   db.raw.close();
@@ -136,9 +136,26 @@ test('invoice photos restore on a fresh machine and a missing photo blocks repla
   assert.equal(result.status, 0, result.stderr);
   const photo = join(dest, 'shop-documents', name);
   assert.deepEqual(readFileSync(photo), image);
-  const before = readFileSync(target);
+  // Lost everywhere: the shop's data still comes back, with the paper to look for.
   rmSync(photo);
   writeFileSync(join(dir, 'backups', 'shop-documents', name), 'damaged');
-  assert.match(restore().stderr, /Photo de facture/);
-  assert.deepEqual(readFileSync(target), before);
+  const again = restore();
+  assert.equal(again.status, 0, again.stderr);
+  assert.match(again.stdout, /1 photo\(s\).*introuvables[^]*2026-01-01 {2}F-7, Société Exemple/);
+  assert.ok(!existsSync(photo));
+  assert.equal(new Db(target).get('SELECT COUNT(*) AS n FROM documents')!.n, 1);
+});
+test('a photo lost before its first copy is reported, and the data and other photos are still saved', async t => {
+  const dir = folder(t), file = join(dir, 'shop.db'), db = new Db(file);
+  const image = Buffer.from('another synthetic photo'), name = createHash('sha256').update(image).digest('hex') + '.jpg';
+  mkdirSync(join(dir, 'shop-documents'));
+  writeFileSync(join(dir, 'shop-documents', name), image);
+  const user = db.insert("INSERT INTO users (username, name, password_hash, role_id, created_at) VALUES ('admin','Admin','none',1,'2026-01-01')");
+  for (const f of ['0'.repeat(64) + '.jpg', '../../shop.db', name]) db.run("INSERT INTO document_pages(document_id,file,status) VALUES (?,?,'read')", db.insert("INSERT INTO documents (at, user_id, draft) VALUES ('2026-01-01',?,'{}')", user), f);
+  const backups = new Backups({ file, dir: join(dir, 'backups'), second: null });
+  const target = await backups.run();
+  db.raw.close();
+  assert.ok(existsSync(target));
+  assert.deepEqual(readdirSync(join(dir, 'backups', 'shop-documents')), [name]);
+  assert.deepEqual([backups.status.missing.map(m => m.id), backups.status.problems.filter(p => /sauvegarde a échoué/.test(p))], [[1, 2], []]);
 });

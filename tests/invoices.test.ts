@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { rmSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { listProducts, saveProduct } from '../server/catalog.ts';
@@ -26,7 +27,7 @@ function desk(t: TestContext) {
     };
     // Only the image header is used when the reader is substituted.
     const photo = Buffer.from([255, 216, 255, 192, 0, 11, 8, 0, 100, 0, 80, 1, 1, 17, 0, 255, 217, ++counter]);
-    const { id } = docs.addPage(admin, { id: uid(), documentId: null, photo, clean: photo });
+    const { id } = docs.addPage(admin, { id: uid(), documentId: null, photo });
     await setImmediate();
     return id;
   };
@@ -218,4 +219,87 @@ test('a box changed during pending approval cannot silently change the count', a
   assert.throws(() => decideReceipt(s.admin, pendingId, true), /conditionnement/);
   assert.equal(s.qty(productId), 0);
   assert.equal(s.get(id).pending?.status, 'pending');
+});
+
+test('a few millimes of rounding do not block an invoice, and the debt is what the paper says', async t => {
+  const s = desk(t);
+  const id = await s.newPaper('F-20', { totals: { ht: 10000, vat: 1905, stamp: 1000, ttc: 12905 } });
+  assert.deepEqual(checkTotals(s.edit(id).draft).problems, []);
+  s.post(id, 'receive', s.admin);
+  assert.equal(s.debt(), 12905);
+});
+
+test('transport is owed with its VAT, and is part of what the goods cost', async t => {
+  const s = desk(t);
+  // Printed beside the total of the goods, or inside it.
+  for (const [number, ht] of [['F-21', 10000], ['F-22', 12000]] as const) {
+    const id = await s.newPaper(number, { totals: { ht, vat: 2280, stamp: 1000, ttc: 15280 } }), before = s.debt() ?? 0;
+    assert.equal(checkTotals(s.edit(id).draft).ok, false);
+    assert.deepEqual(checkTotals(s.edit(id, { charges: { amount: 2000, vat: 19 } }).draft).problems, []);
+    s.post(id);
+    assert.equal(s.debt() - before, 15280);
+  }
+  assert.equal(s.db.get('SELECT avg_cost FROM products WHERE id = ?', s.productId)!.avg_cost, 1_200_000);
+});
+
+test('charges read on the paper are kept only when they make the totals agree', async t => {
+  const s = desk(t);
+  const good = await s.newPaper('F-23', { charges: [555, 2000], totals: { ht: 10000, vat: 2280, stamp: null, ttc: 14280 } });
+  assert.deepEqual(s.get(good).draft.charges, { amount: 2000, vat: 19 });
+  const doubtful = await s.newPaper('F-24', { charges: [555], totals: { ht: 10000, vat: 2280, stamp: null, ttc: 14280 } });
+  assert.equal(s.get(doubtful).draft.charges, null);
+});
+
+test('a real difference needs a reason, kept in the history when the manager accepts it', async t => {
+  const s = desk(t);
+  const id = await s.newPaper('F-25', { totals: { ht: 9500, vat: 1805, stamp: null, ttc: 11305 } });
+  s.edit(id);
+  assert.throws(() => s.post(id), /expliquez l'écart/);
+  assert.equal(s.qty(s.productId), 0);
+  s.edit(id, { reason: ' Remise au téléphone ' });
+  s.post(id);
+  assert.deepEqual([s.qty(s.productId), s.debt()], [10000, 11305]);
+  assert.match(s.db.get(`SELECT group_concat(detail) AS v FROM audit_log WHERE entity = 'receipt'`)!.v, /Motif : Remise au téléphone/);
+});
+
+test('an employee explains a difference, and the manager decides', async t => {
+  const s = desk(t);
+  const order = saveOrder(s.admin, { id: uid(), supplierId: s.supplierId, note: '', lines: [{ productId: s.productId, unitId: null, qty: 10000, unitCost: 1000 }] });
+  setOrderStatus(s.admin, order.id, 'approved');
+  const id = await s.newPaper('F-26', { totals: { ht: 9500, vat: 1805, stamp: null, ttc: 11305 } });
+  s.edit(id, { orderId: order.id, reason: 'Remise' });
+  const { pendingId } = s.post(id, 'receive', s.employee);
+  assert.ok(pendingId);
+  assert.equal(s.qty(s.productId), 0);
+  const [wait] = pendingReceipts(s.admin);
+  assert.equal(wait!.total, 11305);
+  assert.match(wait!.reasons.join(), /Motif : Remise/);
+  decideReceipt(s.admin, pendingId, true);
+  assert.deepEqual([s.qty(s.productId), s.debt()], [10000, 11305]);
+});
+
+test('a reason never replaces a missing number, total or VAT', async t => {
+  const s = desk(t);
+  for (const [patch, line] of [[{ number: '' }, {}], [{ totals: { ht: 10000, vat: 1900, stamp: null, ttc: null } }, {}], [{}, { vat: null }], [{}, { price: null }]] as const) {
+    const id = await s.newPaper(`F-3${s.docs.list(s.admin).length}`);
+    s.edit(id, { ...patch, reason: 'Accepté' }, line);
+    assert.throws(() => s.post(id));
+  }
+  assert.equal(s.qty(s.productId), 0);
+});
+
+test('with a part of the goods missing, only what arrived is owed', async t => {
+  const s = desk(t);
+  const id = await s.newPaper('F-40', { totals: { ht: 10000, vat: 1905, stamp: null, ttc: 11905 } });
+  s.edit(id, {}, { delivered: 5000 });
+  s.post(id);
+  assert.equal(s.debt(), 5950);
+});
+
+test('a page whose photo is lost can be filled by sending the photo again, and is never left waiting', async t => {
+  const s = desk(t);
+  const id = await s.newPaper('F-41'), page = s.get(id).pages[0]!;
+  rmSync(s.docs.photo(s.admin, page.file));
+  assert.throws(() => s.docs.readAgain(s.admin, page.id, {}), /Photo introuvable/);
+  assert.equal(s.get(id).pages[0]!.status, 'read');
 });

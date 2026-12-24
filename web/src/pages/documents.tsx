@@ -1,5 +1,5 @@
 import { Camera, Plus, RotateCw, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom';
 import type { Suggestion } from '../../../server/invoice-vision.ts';
 import type { DocumentDetail, DocumentRow } from '../../../server/documents.ts';
@@ -29,7 +29,7 @@ export function PhotoButton({ documentId, label = 'Photographier un document', d
     let target = documentId ?? null;
     const upload = async (image: Blob) => {
       const r: { id: number; known: boolean } = await post('/documents/pages',
-        { id: uid(), documentId: target, ...await preparePhoto(image) }, UPLOAD);
+        { id: uid(), documentId: target, photo: await preparePhoto(image) }, UPLOAD);
       target = r.id;
       return r.known;
     };
@@ -83,6 +83,12 @@ export function DocumentList() {
       <td>{d.reading ? <Badge>Lecture en cours</Badge> : d.status === 'open' ? <Badge tone="warn">À vérifier</Badge> : d.approval === 'pending' ? <Badge tone="warn">En attente</Badge> : d.approval === 'rejected' ? <Badge tone="bad">Refusée</Badge> : <Badge tone="good">{DONE[d.result!.action]}{(d.receiptNumber || d.result!.number) && ` · ${d.receiptNumber || d.result!.number}`}</Badge>}</td><td className="r">{d.ttc != null && dt(d.ttc)}</td></tr>)}</tbody></table> : <Empty title="Aucun document">Posez la feuille à plat, cadrez-la en entier et évitez les reflets.</Empty>}</div></>;
 }
 
+function Photo({ file, n }: { file: string; n: number }) {
+  const [lost, setLost] = useState(false);
+  return lost ? <p className="warn" style={{ margin: 12 }}>La photo de la page {n} est introuvable. Ce qui a été lu et saisi est conservé. Si vous l'avez encore, envoyez-la de nouveau.</p>
+    : <img src={`/api/documents/photos/${file}`} alt={`Page ${n} du document`} onError={() => setLost(true)} />;
+}
+
 /** The part of the photo a line was read from, so that every figure can be compared with the paper. */
 function Strip({ file, box }: { file: string; box: Box }) {
   const [size, setSize] = useState<[number, number] | null>(null);
@@ -115,7 +121,10 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
   const [saveError, setSaveError] = useState('');
   const discard = useRef(false);
   const leaving = useRef(false);
-  const blocker = useBlocker(() => dirty && !discard.current);
+  const unsaved = useRef(false);
+  unsaved.current = dirty;
+  const back = useRef(false);
+  const blocker = useBlocker(useCallback(({ historyAction }) => { back.current = historyAction === 'POP'; return unsaved.current && !discard.current; }, []));
   const [focus, setFocus] = useState<number | null>(null);
   const [only, setOnly] = useState(false);
   const [modal, setModal] = useState<'supplier' | { product: number } | null>(null);
@@ -132,7 +141,7 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
       const r = await post<DocumentDetail>(`/documents/${data.id}`, { version: version.current, draft: next });
       version.current = r.version;
       // Something typed during the request stays, and is saved next.
-      if (latest.current === next) { latest.current = r.draft; setD(r.draft); setDirty(false); setSaveError(''); }
+      if (latest.current === next) { latest.current = r.draft; setD(r.draft); setDirty(false); unsaved.current = false; setSaveError(''); }
     })();
     saving.current = job;
     try { await job; }
@@ -148,15 +157,17 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
   }, [dirty]);
   useEffect(() => {
     if (blocker.state !== 'blocked' || leaving.current) return;
+    // Saves first, then leaves again. Holding the first departure open while the page renders loses it.
+    const to = blocker.location;
+    blocker.reset();
+    if (busy) return;
     leaving.current = true;
     run(async () => {
       try {
-        if (dirty) await save(latest.current);
-        blocker.proceed();
-      } catch (e) { blocker.reset(); throw e; }
-      finally { leaving.current = false; }
+        if (unsaved.current) await save(latest.current);
+        navigate(to, { replace: back.current });
+      } finally { leaving.current = false; }
     });
-    if (busy) { leaving.current = false; blocker.reset(); }
   }, [blocker, busy, dirty]);
   /** For choices the server answers to, such as the supplier whose codes it knows. */
   const choose = (x: Partial<Draft>) => { const next = { ...latest.current, ...x }; latest.current = next; setD(next); setDirty(true); run(() => save(next)); };
@@ -183,7 +194,8 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
   const calculated = invoice && d.lines.length && d.lines.every(l => !l.skip && l.vat != null && !lineProblem(l))
     ? receiptAmounts(d, defaultRate, true) : null;
   const adjustments = d.lines.some(l => l.skip || l.qty !== l.delivered);
-  const review = invoice && !can('purchases.approve') && (!d.orderId || adjustments);
+  const review = invoice && !can('purchases.approve') && (!d.orderId || adjustments || check.differences.length > 0);
+  const explained = !check.differences.length || (d.reason ?? '').trim().length >= 3;
   const nextProblem = () => {
     const next = d.lines.findIndex((l, i) => i > (focus ?? -1) && needs(l));
     const i = next < 0 ? d.lines.findIndex(needs) : next;
@@ -191,7 +203,7 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
     document.getElementById('review-line-' + i)?.focus();
   };
   const receipt = data.receipts.find(r => r.id === d.receiptId);
-  const ready = !!action && (!invoice || (check.ok && !suggestion)) && (!buying || (!live.some(stale) && live.some(l => l.delivered)))
+  const ready = !!action && (!invoice || (!check.missing.length && explained && !suggestion)) && (!buying || (!live.some(stale) && live.some(l => l.delivered)))
     && (action !== 'attach' || d.kind !== 'invoice' || !!d.number.trim()) && (d.own || !!d.supplierId || action === 'keep') && (action === 'keep' || action === 'attach' || (live.length > 0 && live.every(l => (d.own ? l.productId || l.label : l.productId) && l.price != null && (buying ? l.delivered != null && (!l.delivered || l.locationId) : l.qty))));
   const allowed = action !== 'order' || can('purchases.write') ? action !== 'quote' || can('sales.sell') : false;
 
@@ -227,7 +239,7 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
     if (a === 'receive' && invoice) {
       const pages = data.pages.length;
       const decision = review ? 'Envoyer au responsable' : 'Confirmer la réception';
-      return `Avez-vous vérifié les ${pages} page(s), les quantités comptées et les prix ?\n${adjustments ? 'Attention, le comptage diffère du papier.\n' : ''}${decision} · ${dt(debt)} TTC`;
+      return `Avez-vous vérifié les ${pages} page(s), les quantités comptées et les prix ?\n${adjustments ? 'Attention, le comptage diffère du papier.\n' : ''}${check.differences.length ? `Écart accepté : ${check.differences.join(' ')}\n` : ''}${decision} · ${dt(debt)} TTC`;
     }
     if (a === 'attach') return 'Rattacher la facture à la réception sélectionnée sans modifier le stock ni les comptes ?';
     return check.ok ? undefined : `${check.problems.join('\n')}\n\nValider quand même ?`;
@@ -236,9 +248,8 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
     if (d.lines.some(l => l.page === page.id && (l.productId || l.delivered != null)) && !confirm('Relire remplace les lignes de cette page. Continuer ?')) return;
     if (dirty || saving.current) await save(latest.current);
     setSuggestion(null);
-    const blob = await (await fetch(`/api/documents/photos/${page.file}`)).blob();
-    const { photo, clean } = await preparePhoto(blob, turn);
-    await post(`/documents/pages/${page.id}/read`, turn ? { photo, clean } : { clean }, UPLOAD);
+    const photo = turn ? await preparePhoto(await (await fetch(`/api/documents/photos/${page.file}`)).blob(), turn) : undefined;
+    await post(`/documents/pages/${page.id}/read`, { photo }, UPLOAD);
   });
 
   const label = review ? 'Soumettre au responsable' : action === 'receive' ? "Valider l'entrée en stock" : action === 'attach' ? `Rattacher à ${receipt?.number ?? 'la réception'}` : action === 'order' ? 'Préparer la commande' : action === 'quote' ? 'Créer le devis client' : 'Garder ce document';
@@ -261,8 +272,9 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
     {data.status === 'done' && data.result && <div className={`notice ${data.pending?.status === 'rejected' ? 'warn' : 'good'}`}>{data.pending ? { pending: "En attente de l'accord de l'administrateur, dans Achats.", approved: `Entré en stock : ${data.pending.number}.`, rejected: 'La réception a été refusée. Le stock n\'a pas changé.' }[data.pending.status] : `${DONE[data.result.action]}${data.result.number ? ` : ${data.result.number}` : ''}.`} {data.result.action === 'quote' && 'Reprenez-le au comptoir.'} {data.pending?.status === 'rejected' && <button disabled={busy} onClick={() => run(() => post(`/documents/${data.id}/reopen`))}>Corriger et renvoyer</button>}</div>}
     {data.status === 'dismissed' && <div className="notice">Ce document a été supprimé.</div>}
     {data.status !== 'dismissed' && <div className="doc">
-      <div className="doc-photos"><span className="sub">{data.pages.length} page(s) · Vérifiez que la facture est complète.</span>{data.pages.map((p, i) => <div key={p.id}><a className="doc-page" href={`/api/documents/photos/${p.file}`} target="_blank" rel="noreferrer"><img src={`/api/documents/photos/${p.file}`} alt={`Page ${i + 1} du document`} />
+      <div className="doc-photos"><span className="sub">{data.pages.length} page(s) · Vérifiez que la facture est complète.</span>{data.pages.map((p, i) => <div key={p.id}><a className="doc-page" href={`/api/documents/photos/${p.file}`} target="_blank" rel="noreferrer"><Photo file={p.file} n={i + 1} />
         {focus != null && d.lines[focus]?.page === p.id && d.lines[focus]!.box && <mark style={{ left: `${d.lines[focus]!.box!.x0 * 100}%`, top: `${d.lines[focus]!.box!.y0 * 100}%`, width: `${(d.lines[focus]!.box!.x1 - d.lines[focus]!.box!.x0) * 100}%`, height: `${(d.lines[focus]!.box!.y1 - d.lines[focus]!.box!.y0) * 100}%` }} />}</a>
+        {p.across.length > 0 && <p className="sub" style={{ margin: '6px 0 0' }}>Écrit en travers de la page : <bdi>{p.across.join(' · ')}</bdi></p>}
         {open && <div className="actions" style={{ marginTop: 8 }}><button disabled={busy || reading} onClick={() => readAgain(p, 1)}><RotateCw size={16} />Tourner et relire</button>{p.status === 'failed' && <button disabled={busy || reading} onClick={() => readAgain(p, 0)}>Relire</button>}
             {data.vision && <button type="button" disabled={busy} onClick={() => suggest(p.id)}>Lecture IA · manuscrit / عربي</button>}</div>}</div>)}
         {open && <PhotoButton documentId={data.id} label="Ajouter une page" disabled={busy || reading} beforeUpload={async () => { if (dirty || saving.current) await save(latest.current); }} />}</div>
@@ -296,8 +308,11 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
           </div></section>}
         <section className="sheet review-row" id="invoice-totals" tabIndex={-1}><header><h2>Totaux du papier</h2></header><div className="body">
           {calculated && !check.ok && <div className="notice">Comparez au papier avant de corriger. Calcul des lignes · HT {dt(calculated.ht)} · TVA {dt(calculated.total - calculated.ht - (d.totals.stamp ?? 0))} · TTC {dt(calculated.total)}</div>}
-          <div className="doc-line" style={{ padding: 0, border: 0 }}><div className="fields">{([['ht', 'Total HT'], ['vat', 'TVA'], ['stamp', 'Timbre'], ['ttc', 'Total TTC']] as [keyof Totals, string][]).map(([k, t]) => <Field key={k} label={t}><Num money value={d.totals[k]} onChange={v => edit({ totals: { ...d.totals, [k]: v } })} /></Field>)}</div></div>
-          {!reading && d.lines.length > 0 && <div style={{ marginTop: 12 }}>{check.ok ? <p className="good">Les lignes, la TVA et les totaux concordent.</p> : check.problems.map(p => <p key={p} className="warn">{p}</p>)}</div>}</div></section>
+          <div className="doc-line" style={{ padding: 0, border: 0 }}><div className="fields">{([['ht', 'Total HT'], ['vat', 'TVA'], ['stamp', 'Timbre'], ['ttc', 'Total TTC']] as [keyof Totals, string][]).map(([k, t]) => <Field key={k} label={t}><Num money value={d.totals[k]} onChange={v => edit({ totals: { ...d.totals, [k]: v } })} /></Field>)}
+            {!d.own && <><Field label="Frais HT" hint="Transport, port, FODEC…"><Num money value={d.charges?.amount ?? null} onChange={amount => edit({ charges: amount ? { vat: 19, ...d.charges, amount } : null })} /></Field>
+              {d.charges && <Field label="TVA des frais (%)"><Num value={d.charges.vat * 1000} onChange={v => edit({ charges: { ...d.charges!, vat: Math.min(100, Math.round((v ?? 0) / 1000)) } })} /></Field>}</>}</div></div>
+          {!reading && d.lines.length > 0 && <div style={{ marginTop: 12 }}>{check.ok ? <p className="good">Les lignes, la TVA et les totaux concordent.</p> : check.problems.map(p => <p key={p} className="warn">{p}</p>)}</div>}
+          {invoice && !reading && (check.differences.length > 0 || !!d.reason) && <Field label="Pourquoi accepter cet écart ?" hint={can('purchases.approve') ? "La dette suivra le total TTC du papier. Le motif reste dans l'historique." : 'Le responsable verra le motif avant de décider.'}><input value={d.reason ?? ''} maxLength={300} placeholder="Par exemple : remise accordée au téléphone" onChange={e => edit({ reason: e.target.value })} /></Field>}</div></section>
 
         <section className="sheet"><header><h2>Lignes ({d.lines.length})</h2><div className="actions">{waiting > 0 && open && <label className="check"><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} />Seulement à compléter ({waiting})</label>}
           {buying && live.some(l => l.delivered == null && l.qty != null) && <button type="button" onClick={() => edit({ lines: d.lines.map(l => (l.skip || l.delivered != null ? l : { ...l, delivered: l.qty, countedFactor: pack(l) })) })}>Tout est arrivé</button>}</div></header>
@@ -314,7 +329,7 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
           </div>}
           {invoice && suggestion && <p className="warn">Appliquez ou ignorez la proposition IA avant de confirmer.</p>}
           {action === 'attach' && d.kind === 'invoice' && !d.number.trim() && <p className="warn">Indiquez le numéro de la facture.</p>}
-          {invoice && !check.ok && <div className="notice warn">{check.problems.join(' ')} <button type="button" className="link" onClick={() => document.getElementById('invoice-totals')?.focus()}>Vérifier les totaux</button></div>}
+          {invoice && !check.ok && <div className="notice warn">{check.problems.join(' ')} {check.differences.length > 0 && (explained ? `Accepté : ${d.reason!.trim()}.` : "Corrigez, ou écrivez pourquoi vous acceptez l'écart.")} <button type="button" className="link" onClick={() => document.getElementById('invoice-totals')?.focus()}>Vérifier les totaux</button></div>}
           {buying && live.some(stale) && <p className="warn">Conditionnement modifié. Effacez la quantité livrée et recomptez.</p>}
           {!action ? <p className="warn">Précisez le type de document et qui l'a écrit.</p> : <p>{effect}</p>}
           {action && !ready && (!d.supplierId || waiting > 0) && <p className="warn">{!d.own && !d.supplierId ? 'Choisissez le fournisseur.' : `Il reste ${waiting || 'des'} ligne(s) à compléter.`}</p>}

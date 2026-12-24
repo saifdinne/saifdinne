@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { actionsFor, checkTotals, receiptAmounts, costOf, emptyDraft, emptyLine, type Action, type DocLine, type Draft } from '../shared/documents.ts';
+import { actionsFor, checkTotals, provenCharges, receiptAmounts, costOf, emptyDraft, emptyLine, type Action, type DocLine, type Draft } from '../shared/documents.ts';
 import { checkNumber, keysOf, learnReceipt } from './invoices.ts';
 import { sameCodes } from '../shared/codes.ts';
 import { formatMoney, formatQty, lineTotal, normalize, withVat } from '../shared/units.ts';
@@ -13,7 +13,7 @@ import { receive, saveOrder, seesOrderPrices, unitOf } from './purchases.ts';
 import type { Reading } from './reading.ts';
 import { saveDraft } from './sales.ts';
 
-export type Reader = (clean: Buffer) => Promise<Reading>;
+export type Reader = (photo: Buffer) => Promise<Reading>;
 interface Result { action: Action; number: string | null; receiptId?: number; orderId?: number; draftId?: number; pendingId?: number }
 
 /** A photo of a supplier's paper shows its prices, so only someone who may see them works with documents. */
@@ -71,9 +71,9 @@ export class Documents {
   }
 
   /** Keeps the photo, and reads it in the background. The same photo sent twice is the same document. */
-  addPage(ctx: Ctx, input: { id: string; documentId: number | null; photo: Buffer; clean: Buffer }): { id: number; known: boolean } {
+  addPage(ctx: Ctx, input: { id: string; documentId: number | null; photo: Buffer }): { id: number; known: boolean } {
     allowed(ctx);
-    if (!jpegSize(input.clean)) fail("Cette photo n'est pas lisible. Reprenez-la.");
+    if (!jpegSize(input.photo)) fail("Cette photo n'est pas lisible. Reprenez-la.");
     const file = this.store(input.photo);
     let page = 0;
     const r = once(ctx, input.id, 'document_page', () => {
@@ -91,23 +91,24 @@ export class Documents {
       page = this.db.insert(`INSERT INTO document_pages (document_id, file, status) VALUES (?,?,'reading')`, id, file);
       return { id, known: false };
     });
-    if (page) this.read(page, input.clean);
+    if (page) this.read(page, input.photo);
     return r;
   }
   /** Reads a page again, for example once it has been turned the right way up. Its lines are replaced. */
-  readAgain(ctx: Ctx, pageId: number, input: { photo?: Buffer; clean: Buffer }) {
+  readAgain(ctx: Ctx, pageId: number, input: { photo?: Buffer }) {
     allowed(ctx);
-    if (!jpegSize(input.clean)) fail("Cette photo n'est pas lisible. Reprenez-la.");
+    if (input.photo && !jpegSize(input.photo)) fail("Cette photo n'est pas lisible. Reprenez-la.");
     const file = input.photo && this.store(input.photo);
     const p = this.db.get('SELECT * FROM document_pages WHERE id = ?', pageId) ?? fail('Page introuvable.', 'not_found', 404);
+    const photo = input.photo ?? readFileSync(this.photo(ctx, p.file));
     this.open(p.document_id);
     if (!this.db.run(`UPDATE document_pages SET status = 'reading', file = ? WHERE id = ? AND status <> 'reading'`, file ?? p.file, pageId).changes) fail('Cette page est déjà en cours de lecture.', 'busy', 409);
     if (file && file !== p.file) this.forget([p.file]);
-    this.read(pageId, input.clean);
+    this.read(pageId, photo);
     return { id: p.document_id as number };
   }
-  private read(pageId: number, clean: Buffer) {
-    this.reader(clean).then(r => { if (!this.closed) this.fill(pageId, r); }).catch(e => {
+  private read(pageId: number, photo: Buffer) {
+    this.reader(photo).then(r => { if (!this.closed) this.fill(pageId, r); }).catch(e => {
       if (this.closed) return;
       console.error(now(), 'La lecture du document a échoué :', e);
       this.db.run(`UPDATE document_pages SET status = 'failed' WHERE id = ?`, pageId);
@@ -134,6 +135,7 @@ export class Documents {
       const at = d.lines.findIndex(l => l.page === pageId);
       d.lines = d.lines.filter(l => l.page !== pageId);
       d.lines.splice(at < 0 ? d.lines.length : at, 0, ...lines);
+      if (r.charges?.length) d.charges ??= provenCharges(d, r.charges);
       this.match(d);
       this.write(doc.id, d);
     });
@@ -204,7 +206,8 @@ export class Documents {
     const last = this.db.all('SELECT product_id, unit_cost * 1000.0 / factor AS cost FROM receipt_lines WHERE id IN (SELECT MAX(id) FROM receipt_lines WHERE product_id IN (SELECT value FROM json_each(?)) AND unit_cost > 0 GROUP BY product_id)', ids);
     return {
       id: r.id as number, at: r.at as string, status: r.status as 'open' | 'done' | 'dismissed', version: r.version as number, user: r.user as string, draft, result, pending: (pending ?? null) as { status: string; number: string | null } | null,
-      pages: this.db.all<{ id: number; file: string; status: 'reading' | 'read' | 'failed' }>('SELECT id, file, status FROM document_pages WHERE document_id = ? ORDER BY id', id),
+      pages: this.db.all<{ id: number; file: string; status: 'reading' | 'read' | 'failed'; across: string | null }>(`SELECT id, file, status, reading ->> '$.across' AS across FROM document_pages WHERE document_id = ? ORDER BY id`, id)
+        .map(p => ({ ...p, across: p.across ? JSON.parse(p.across) as string[] : [] })),
       vision: !!visionModel(),
       lastCosts: Object.fromEntries(last.map(l => [l.product_id, l.cost])) as Record<number, number>,
       twin: this.twin(id, draft),
@@ -269,7 +272,7 @@ export class Documents {
       if (!actionsFor(d).includes(input.action)) fail('Ce type de document ne permet pas cette action.');
       const result = { ...this.apply(ctx, d, input), action: input.action };
       if (input.action === 'receive' && result.receiptId) learnReceipt(this.db, d, ctx.user.id);
-      const bad = [...checkTotals(d).problems, ...(this.twin(id, d)?.document ? ['Un autre document porte le même numéro.'] : []), ...this.gaps(d, input.action)];
+      const bad = [...checkTotals(d).problems, ...(d.reason?.trim() ? [`Motif : ${d.reason.trim()}`] : []), ...(this.twin(id, d)?.document ? ['Un autre document porte le même numéro.'] : []), ...this.gaps(d, input.action)];
       this.db.run(`UPDATE documents SET status = 'done', result = ?, decided_by = ?, decided_at = ? WHERE id = ?`, JSON.stringify(result), ctx.user.id, now(), id);
       // Confirmed although the paper does not add up: allowed, and shown to the administrator.
       audit(ctx, 'confirm', 'document', id, { number: result.number ?? d.number, ...(bad.length ? { flags: bad } : {}) }, bad.length > 0 && input.action !== 'keep' && !can(ctx, 'purchases.approve'));
@@ -317,7 +320,9 @@ export class Documents {
     }
     const invoice = d.kind === 'invoice';
     const checks = checkTotals(d);
-    if (invoice && !checks.ok) fail(checks.problems.join(' '));
+    if (invoice && checks.missing.length) fail(checks.missing.join(' '));
+    const reason = d.reason?.trim() ?? '';
+    if (invoice && checks.differences.length && reason.length < 3) fail(`${checks.differences.join(' ')} Corrigez, ou expliquez l'écart.`);
     const amounts = receiptAmounts(d, l => priced.find(p => p.productId === l.productId)?.rate ?? 0);
     if (!Number.isSafeInteger(amounts.total) || amounts.total > 1e12) fail('Montant de réception trop élevé.');
     const taken = new Set<number>();
@@ -339,12 +344,13 @@ export class Documents {
     if (!goods.length) fail("Rien n'est arrivé : gardez le document sans réception.");
     const opId = `${input.id}-reception`;
     const review = invoice ? [
+      ...(checks.differences.length ? [...checks.differences, `Motif : ${reason}`] : []),
       ...(!d.orderId ? ['Facture sans commande approuvée.'] : []),
       ...this.gaps(d, 'receive'),
       ...(d.lines.some(l => l.skip) ? ['Lignes ignorées sur la facture.'] : []),
       ...(amounts.total !== d.totals.ttc ? [`Reçu ${formatMoney(amounts.total)} sur ${formatMoney(d.totals.ttc!)} facturés.`] : []),
     ] : [];
-    const r = receive(ctx, { id: opId, review, supplierId, orderId: d.orderId, docNumber: d.number, extraCost: 0, stamp: d.totals.stamp ?? 0, lines: goods });
+    const r = receive(ctx, { id: opId, review, supplierId, orderId: d.orderId, docNumber: d.number, extraCost: amounts.charges, stamp: d.totals.stamp ?? 0, apart: amounts.apart, lines: goods });
     if (r.pending) return { number: null, pendingId: this.db.get(`SELECT id FROM pending_receipts WHERE input ->> '$.id' = ?`, opId)!.id };
     return { number: r.number, receiptId: r.id! };
   }
