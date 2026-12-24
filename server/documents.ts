@@ -206,8 +206,8 @@ export class Documents {
     const last = this.db.all('SELECT product_id, unit_cost * 1000.0 / factor AS cost FROM receipt_lines WHERE id IN (SELECT MAX(id) FROM receipt_lines WHERE product_id IN (SELECT value FROM json_each(?)) AND unit_cost > 0 GROUP BY product_id)', ids);
     return {
       id: r.id as number, at: r.at as string, status: r.status as 'open' | 'done' | 'dismissed', version: r.version as number, user: r.user as string, draft, result, pending: (pending ?? null) as { status: string; number: string | null } | null,
-      pages: this.db.all<{ id: number; file: string; status: 'reading' | 'read' | 'failed'; across: string | null }>(`SELECT id, file, status, reading ->> '$.across' AS across FROM document_pages WHERE document_id = ? ORDER BY id`, id)
-        .map(p => ({ ...p, across: p.across ? JSON.parse(p.across) as string[] : [] })),
+      pages: this.db.all<{ id: number; file: string; status: 'reading' | 'read' | 'failed'; across: string | null; rest: string | null }>(`SELECT id, file, status, reading ->> '$.across' AS across, reading ->> '$.rest' AS rest FROM document_pages WHERE document_id = ? ORDER BY id`, id)
+        .map(p => ({ ...p, across: p.across ? JSON.parse(p.across) as string[] : [], rest: p.rest ? JSON.parse(p.rest) as NonNullable<Reading['rest']> : [] })),
       vision: !!visionModel(),
       lastCosts: Object.fromEntries(last.map(l => [l.product_id, l.cost])) as Record<number, number>,
       twin: this.twin(id, draft),

@@ -27,6 +27,12 @@ export const ownQuote: Paper = {
   totals: [['Total HT', '9 016,807'], ['Total TVA', '1 713,193'], ['Droit de Timbre', ''], ['NET A PAYER', '10 730,000']], end: 'Arrêtée la présente Devis à la somme indiquée.',
 };
 
+/** No table and nothing to calculate: the text is read, and a person says which rows are articles. */
+export const letter: Paper = {
+  from: ['FOURNISSEUR IMAGINAIRE NORD'], to: ['QUINCAILLERIE TEST'], title: 'Note', head: [['Date', '14/03/2026']], columns: [['Bonjour', 100, 'l']],
+  rows: [['Un joint torique livré hier pour 12,500'], ['Merci de votre visite'], ['Collier 41,000 à reprendre la semaine prochaine']], totals: [], end: 'A bientôt.',
+};
+
 const html = (p: Paper, look: { turn: string; shadow: boolean }) => `<!doctype html><meta charset="utf-8"><style>
   @font-face { font-family: Paper; font-weight: 100 900; src: url(data:font/woff2;base64,${FONT}); }
   body { margin: 0; width: 1080px; height: 1700px; background: linear-gradient(120deg, #7a5530, #a67c4d 40%, #6d4a28); overflow: hidden; font: 15px Paper, sans-serif; perspective: 2600px; }

@@ -6,10 +6,10 @@ This is a first version. It has not been used in a real shop yet. Read [Before r
 
 ## Try it
 
-You need [Node.js](https://nodejs.org) 22.18 or later. Check with `node -v`; `npm install` stops with a message if it is too old. After changing the Node.js version, delete the `node_modules` folder and run `npm install` again.
+You need [Node.js](https://nodejs.org) 22.18 or later. Check with `node -v`; `npm ci` stops with a message if it is too old. After changing the Node.js version, run `npm ci` again. Prefer it to `npm install`, which can rewrite `package-lock.json` and then block `git pull`. Stop Rackwell first: `npm ci` replaces the `node_modules` folder.
 
 ```
-npm install
+npm ci
 npm run build
 npm run demo
 ```
@@ -100,6 +100,8 @@ In **Achats**, "Photographier un document" opens the camera of a phone, or the f
 Document photos require receiving and purchase price visibility. The document list searches the 200 most recent results, prioritizing open drafts. The product stock projection is indicative while other terminals are selling.
 
 ### Optional assistance for handwriting and Arabic
+
+The reader is not tied to one layout: it finds the columns by their titles and by what multiplies, so their order, a discount or VAT column, missing borders, totals above the table, till receipts and lists without prices are handled. What it did not turn into a line stays under **Texte lu**, where each row can be added to the lines with one tap.
 
 The reader inside Rackwell also reads clear handwritten figures and Latin letters, less surely than print. A note written across the page is shown under the photo. It does not read Arabic. For an experimental second reading, install Ollama and a locally installed, image-capable model that supports structured responses on the Rackwell server. Configure Ollama for local-only processing and set `RACKWELL_INVOICE_MODEL` to that model's installed name in the Rackwell process environment. Restart Rackwell. Leave the variable unset to disable the feature. No model is downloaded by Rackwell.
 

@@ -45,7 +45,7 @@ export function pageOf({ width, height, strips }: Pick<Scan, 'width' | 'height' 
     const half = q.h * 0.35;
     for (const s of spans) {
       const from = at(s.from), to = at(s.to), y = (from.y + to.y) / 2;
-      words.push({ text: s.text, confidence: s.confidence, x0: from.x, x1: to.x, y0: y - half, y1: y + half });
+      words.push({ text: s.text.replace('º', '°'), confidence: s.confidence, x0: from.x, x1: to.x, y0: y - half, y1: y + half });
     }
   }
   return { width, height, words, baselines };
