@@ -219,6 +219,13 @@ test('a figure that the reader doubts is used only when it is proven', () => {
   assert.equal(readPage(doubt('4,00')).lines[1]!.qty, 4_000);
   assert.equal(readPage(doubt('4,00', '9,00')).lines[1]!.qty, null);
 });
+test('a comma that was not seen does not make a price a thousand times higher', () => {
+  const rows = (price: string, amount: string): Parameters<typeof tilted>[0] => [
+    [600, [['EV10', 200], ['EVIER', 440], ['5', 1100], ['180,500', 1400], ['902,500', 1800]]],
+    [660, [['EV20', 200], ['SIPHON', 440], ['1', 1100], [price, 1400], [amount, 1800]]],
+  ];
+  for (const [p, a] of [['17250', '17250'], ['17,250', '17250'], ['17250', '17,250']] as const) assert.deepEqual(readPage(tilted(rows(p, a))).lines.map(l => [l.price, l.amount])[1], [17_250, 17_250]);
+});
 test('two readings of a page complete each other, and shadows disappear', () => {
   const w = (text: string, confidence: number, x0: number, x1: number): Word => ({ text, confidence, x0, x1, y0: 0, y1: 20 });
   assert.deepEqual(mergeWords([w('ENCA', 80, 0, 40), w('STRABLE', 80, 42, 110), w('5,00', 90, 200, 240)], [w('ENCASTRABLE', 85, 0, 110), w('8,00', 60, 200, 240), w('19', 90, 300, 320)]).map(x => x.text), ['5,00', 'ENCASTRABLE', '19']);

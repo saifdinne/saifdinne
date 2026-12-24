@@ -40,6 +40,6 @@ const html = (p: Paper, look: { turn: string; shadow: boolean }) => `<!doctype h
 <table class="t">${p.totals.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('')}</table><p>${p.end}</p></div>${look.shadow ? '<div class="s"></div>' : ''}`;
 
 export async function photograph(browser: Browser, paper: Paper, look = { turn: 'rotate(1.6deg) rotateX(9deg) rotateY(-4deg)', shadow: true }) {
-  const page = await browser.newPage({ viewport: { width: 1080, height: 1700 } });
+  const page = await browser.newPage({ viewport: { width: 1080, height: 1700 }, deviceScaleFactor: 2 });
   try { await page.setContent(html(paper, look)); await page.evaluate(() => document.fonts.ready); return await page.screenshot({ type: 'jpeg', quality: 80 }); } finally { await page.close(); }
 }

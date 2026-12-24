@@ -169,6 +169,9 @@ export function readPage(page: Page): Reading {
   const cutAt = lead.cut ? steady(team.map(t => [t.r.v, t.cut!.x1]), wide) : null;
   const pick = (r: Row, f: { a: number; b: number }, taken: Num[]) => r.nums.filter(n => !taken.includes(n) && Math.abs(n.x1 - f.a - f.b * r.v) < wide).sort((a, b) => Math.abs(a.x1 - f.a - f.b * r.v) - Math.abs(b.x1 - f.a - f.b * r.v))[0];
 
+  // In a column printed with three decimals, 64400 is 64,400 whose comma was not seen. Lost in the price and in the amount, the line would still add up.
+  const comma = (n: Num | undefined, model: Num) => { if (n && n.decimals === 0 && model.decimals === 3 && n.value >= 1_000_000) { n.value /= 1000; n.decimals = 3; } return n; };
+
   const first = Math.min(...team.map(t => t.r.v)), last = Math.max(...team.map(t => t.r.v));
   const pitch = team.length > 1 ? (last - first) / Math.max(1, new Set(team.map(t => t.r)).size - 1) : size * 2;
   const lines: (ReadLine & { row: Row })[] = [], used = new Set<Num>();
@@ -177,8 +180,8 @@ export function readPage(page: Page): Reading {
     if (end || r.v <= top || near.includes(r)) continue;
     if (isTotal(r) && r.v > first) { end = true; continue; }
     const taken: Num[] = [];
-    const amount = pick(r, at.amount, taken); if (amount) taken.push(amount);
-    const price = pick(r, at.price, taken); if (price) taken.push(price);
+    const amount = comma(pick(r, at.amount, taken), lead.amount); if (amount) taken.push(amount);
+    const price = comma(pick(r, at.price, taken), lead.price); if (price) taken.push(price);
     const qty = pick(r, at.qty, taken); if (qty) taken.push(qty);
     const cut = cutAt ? pick(r, cutAt, taken) : undefined; if (cut) taken.push(cut);
     const gap = lines.length ? r.v - lines.at(-1)!.row.v : 0;
