@@ -8,6 +8,7 @@ import { decideReceipt, listOrders, listSuppliers, saveOrder, setOrderStatus } f
 import { findBoxes, spell } from '../server/ocr-shapes.ts';
 import { readPage, type Reading, type Word } from '../server/reading.ts';
 import { listDrafts } from '../server/sales.ts';
+import { normalize } from '../shared/units.ts';
 import { actionsFor, checkTotals, emptyDraft, emptyLine, lineProblem, resembling, type Draft } from '../shared/documents.ts';
 import { DT, uid, world } from './helpers.ts';
 import { folder } from './server.ts';
@@ -319,6 +320,19 @@ test('match hardware with the right dimensions, metric units and spelling varian
   assert.deepEqual(resembling(products, 'VIS 4×40mm').map(p => p.name), ['Vis 4 x 40 mm', 'Vis 4x40 mm galvanisée']);
   const wire = ['Câble 2 mm 100 m', 'Câble 3 mm 100 m', 'Câble 100 mm 3 m'].map(name => ({ name, search: name, active: true }));
   assert.deepEqual(resembling(wire, 'cable 3mm 100m'), [wire[1]]);
+});
+
+test('a number that the catalogue does not have, such as the content of a box, keeps the suggestion', () => {
+  const products = ['Vis à bois 4x40 zinguée', 'Vis à bois 4x70 zinguée', 'Coude PVC 90° 40 mm', 'Tuyau PVC 40 mm 4 m', 'Cheville 8 mm', 'Cheville 10 mm', 'Disjoncteur 16 A', 'Disjoncteur 32 A', 'Mètre ruban 5 m', 'Collier A2', 'Collier A4'].map(name => ({ name, search: normalize(name), active: true }));
+  const found = (label: string) => resembling(products, label).map(p => p.name);
+  for (const label of ['VIS BOIS 4X40 ZING BTE 200', 'VIS BOIS 4X40 (200 PCS)']) assert.deepEqual(found(label), ['Vis à bois 4x40 zinguée'], label);
+  assert.equal(found('COUDE 90 PVC D40')[0], 'Coude PVC 90° 40 mm');
+  assert.equal(found('TUYAU PVC 40 PN10')[0], 'Tuyau PVC 40 mm 4 m');
+  assert.deepEqual(found('CHEVILLE 8 BTE 100'), ['Cheville 8 mm']);
+  assert.deepEqual(found('DISJONCTEUR 16A 6KA'), ['Disjoncteur 16 A']);
+  assert.deepEqual(found('METRE RUBAN 5M X 19MM'), ['Mètre ruban 5 m']);
+  assert.deepEqual(found('COLLIER A4'), ['Collier A4']);
+  assert.deepEqual(found('VIS BOIS 5X60 BTE 200'), []);
 });
 
 test('a weak numeric word flags only its own row and leaves the figures untouched', async () => {
