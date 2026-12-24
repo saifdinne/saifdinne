@@ -207,6 +207,18 @@ test('on curled paper, whose short lines look level, each article still gets its
   const r = readPage({ ...page, baselines: page.baselines.map(b => ({ ...b, y1: b.y0 })) });
   assert.deepEqual(r.lines.map(l => [l.ref, l.label, l.qty, l.price, l.amount]), [['EV10', 'EVIER', 5_000, 180_500, 902_500], ['EV20', 'SIPHON', 4_000, 17_250, 69_000], ['EV30', 'COLONNE', 2_000, 105_040, 210_080]]);
 });
+test('a figure that the reader doubts is used only when it is proven', () => {
+  const page = tilted([
+    [600, [['EV10', 200], ['EVIER', 440], ['5,00', 1100], ['180,500', 1400], ['902,500', 1800]]],
+    [660, [['EV20', 200], ['SIPHON', 440], ['4,00', 1100], ['17,250', 1400], ['69,000', 1800]]],
+    [1500, [['Total', 1300], ['HT', 1380], ['971,500', 1800]]], [1560, [['Total', 1300], ['TVA', 1380], ['184,585', 1800]]], [1620, [['Total', 1300], ['TTC', 1380], ['1156,085', 1800]]],
+  ]);
+  const doubt = (text: string, becomes = text) => ({ ...page, words: page.words.map(w => (w.text === text ? { ...w, text: becomes, confidence: 0 } : w)) });
+  assert.equal(readPage(doubt('971,500')).totals.ht, 971_500);
+  assert.equal(readPage(doubt('971,500', '977,500')).totals.ht, null);
+  assert.equal(readPage(doubt('4,00')).lines[1]!.qty, 4_000);
+  assert.equal(readPage(doubt('4,00', '9,00')).lines[1]!.qty, null);
+});
 test('two readings of a page complete each other, and shadows disappear', () => {
   const w = (text: string, confidence: number, x0: number, x1: number): Word => ({ text, confidence, x0, x1, y0: 0, y1: 20 });
   assert.deepEqual(mergeWords([w('ENCA', 80, 0, 40), w('STRABLE', 80, 42, 110), w('5,00', 90, 200, 240)], [w('ENCASTRABLE', 85, 0, 110), w('8,00', 60, 200, 240), w('19', 90, 300, 320)]).map(x => x.text), ['5,00', 'ENCASTRABLE', '19']);

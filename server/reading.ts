@@ -13,7 +13,11 @@ export interface ReadLine { ref: string; label: string; qty: number | null; pric
 export interface Reading { kind: DocKind | null; number: string; date: string | null; ttc: boolean; lines: ReadLine[]; totals: Totals; text: string }
 
 interface Num { value: number; x0: number; x1: number; v: number; word: Word; decimals: number }
-interface Row { v: number; words: Word[]; nums: Num[] }
+interface Row {
+  v: number; words: Word[]; nums: Num[];
+  /** Figures that the reader itself doubts. Often right, they count only where arithmetic proves them. */
+  faint: Num[];
+}
 
 const RATES = [0, 7, 13, 19];
 const mid = (a: number, b: number) => (a + b) / 2;
@@ -90,13 +94,18 @@ function numbers(words: Word[], v: number): Num[] {
 function toRows(page: Page, lean = 0, bend = 0): { rows: Row[]; size: number; level: (w: Word) => number } {
   const size = median(page.words.filter(w => w.confidence > 80 && w.text.length > 2).map(w => w.y1 - w.y0)) || 20;
   const level = straighten(page, lean, bend);
-  const words = page.words.filter(w => w.confidence > 25 && w.y1 - w.y0 > size * 0.35 && w.y1 - w.y0 < size * 4 && /[\p{L}\d%°]/u.test(w.text)).map(w => ({ w, v: level(w) })).sort((a, b) => a.v - b.v);
+  const words = page.words.filter(w => (w.confidence > 25 || NUMBER.test(clean(w.text))) && w.y1 - w.y0 > size * 0.35 && w.y1 - w.y0 < size * 4 && /[\p{L}\d%°]/u.test(w.text)).map(w => ({ w, v: level(w) })).sort((a, b) => a.v - b.v);
   const groups: { v: number; list: { w: Word; v: number }[] }[] = [];
   for (const x of words) {
     const g = groups.at(-1);
     if (g && x.v - g.v < size * 0.55) { g.list.push(x); g.v = median(g.list.map(l => l.v)); } else groups.push({ v: x.v, list: [x] });
   }
-  return { size, level, rows: groups.map(g => { const ws = g.list.map(l => l.w).sort((a, b) => a.x0 - b.x0); return { v: g.v, words: ws, nums: numbers(ws, g.v) }; }) };
+  return {
+    size, level, rows: groups.map(g => {
+      const all = g.list.map(l => l.w).sort((a, b) => a.x0 - b.x0), words = all.filter(w => w.confidence > 25);
+      return { v: g.v, words, nums: numbers(words, g.v), faint: words.length < all.length ? numbers(all, g.v).filter(n => all.some(w => w.confidence <= 25 && w.x0 >= n.x0 && w.x1 <= n.x1)) : [] };
+    }),
+  };
 }
 
 
@@ -189,8 +198,8 @@ export function readPage(page: Page): Reading {
     }
   }
 
-  // On a bent page a figure can slip to the row beside. It comes back only when it makes the line add up.
-  const loose = rows.filter(r => r.v > top && !near.includes(r)).flatMap(r => r.nums).filter(n => !used.has(n));
+  // On a bent page a figure can slip to the row beside, and the reader can doubt a right one. It comes back only when it makes the line add up.
+  const loose = rows.filter(r => r.v > top && !near.includes(r)).flatMap(r => [...r.nums, ...r.faint]).filter(n => !used.has(n));
   for (const l of lines) {
     if ([l.qty, l.price, l.amount].filter(v => v == null).length !== 1) continue;
     const role = l.qty == null ? 'qty' : l.price == null ? 'price' : 'amount';
@@ -256,7 +265,7 @@ function readTotals(rows: Row[], sum: number | null): Totals {
     }
   }
   // Printed amounts that add up recognise each other, even when the page is too bent to match them with their titles.
-  const rest = rows.slice(rows.findLastIndex(r => triples(r.nums).length) + 1).flatMap(r => r.nums).filter(n => n.decimals === 3).map(n => n.value);
+  const rest = rows.slice(rows.findLastIndex(r => triples(r.nums).length) + 1).flatMap(r => [...r.nums, ...r.faint]).filter(n => n.decimals === 3).map(n => n.value);
   const stamps = [...new Set([...seen.stamp, 0])];
   // Without their titles, they must also agree with the lines: a table of VAT adds up too.
   const fits = (ht: number, all: number) => sum != null && (Math.abs(ht - sum) <= 10 || Math.abs(all - sum) <= 10);

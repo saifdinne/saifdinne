@@ -33,14 +33,16 @@ async function shop(t: TestContext, viewport: { width: number; height: number })
     await page.locator('input[type=file]').setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: await photograph(browser, paper) });
     await page.getByRole('heading', { name: `Lignes (${paper.rows.length})` }).waitFor({ timeout: 90_000 });
   };
-  return { page, server, errors, shoot };
+  /** What the page says about the totals, so that a failure tells what was read. */
+  const verdict = async () => (await page.locator('.sheet', { hasText: 'Totaux du papier' }).locator('p').allInnerTexts()).join(' ');
+  return { page, server, errors, shoot, verdict };
 }
 
 test('a photographed delivery note is read, checked, counted and enters stock once', async t => {
-  const { page, server, errors, shoot } = await shop(t, { width: 390, height: 844 });
+  const { page, server, errors, shoot, verdict } = await shop(t, { width: 390, height: 844 });
   await server.post('/products', { name: 'Évier inox A 100/50', baseUnit: 'pièce', price: 200_000, vatRate: 19, minStock: 0, maxStock: 0, defaultLocationId: 1, units: [], barcodes: [] });
   await shoot(delivery);
-  await page.getByText('Les lignes, la TVA et les totaux concordent.').waitFor();
+  assert.equal(await verdict(), 'Les lignes, la TVA et les totaux concordent.');
   assert.equal(await page.getByLabel('Type de document').inputValue(), 'delivery');
   assert.equal(await page.getByLabel('Numéro du document').inputValue(), 'BL7001');
   assert.equal(await page.getByLabel(/^Fournisseur/).inputValue(), '1');
@@ -74,9 +76,9 @@ test('a photographed delivery note is read, checked, counted and enters stock on
 });
 
 test('quotes of a supplier and of the shop are told apart, and neither touches stock', async t => {
-  const { page, server, errors, shoot } = await shop(t, { width: 1280, height: 900 });
+  const { page, server, errors, shoot, verdict } = await shop(t, { width: 1280, height: 900 });
   await shoot(supplierQuote);
-  await page.getByText('Les lignes, la TVA et les totaux concordent.').waitFor();
+  assert.equal(await verdict(), 'Les lignes, la TVA et les totaux concordent.');
   assert.equal(await page.getByLabel('Type de document').inputValue(), 'quote');
   await page.getByLabel('Qui a écrit ce document ?').selectOption('supplier');
   await page.getByText("Un devis n'ajoute rien au stock.").waitFor();
