@@ -224,6 +224,27 @@ test('rows are followed on paper that bends one way on the left and the other on
   });
   assert.deepEqual(readPage(page).lines.map(l => [l.ref, l.label, l.qty]), rows.map((r, i) => [r[1], r[2], (i + 2) * 1000]));
 });
+test('a handwritten list of names and amounts becomes lines to complete, with its date and its total', () => {
+  const r = readPage(tilted([
+    [300, [['N°', 1200], ['0815', 1300]]],
+    [380, [['Date:', 1200], ['4/7/26', 1350]]],
+    [430, [['Tel:', 200], ['70.000.111', 400]]],
+    [900, [['Joint torique', 200], ['£12.50', 1700]]],
+    [960, [['Collier', 200], ['8,250DT', 1700]]],
+    [1020, [['3.00', 1700]]],
+    [1080, [['Robinet', 200], ['€', 1500], ['41.00', 1700]]],
+    [1300, [['Total:', 1300], ['£64.75', 1700]]],
+  ]));
+  assert.deepEqual(r.lines.map(l => [l.label, l.qty, l.price, l.amount]), [['Joint torique', null, null, 12_500], ['Collier', null, null, 8_250], ['', null, null, 3_000], ['Robinet', null, null, 41_000]]);
+  assert.deepEqual([r.number, r.date, r.totals, r.ttc], ['0815', '2026-07-04', { ht: null, vat: null, stamp: null, ttc: 64_750 }, true]);
+});
+test('amounts below the lines, such as the VAT, do not become articles', () => {
+  const r = readPage(tilted([[900, [['Collier', 200], ['8,250', 1700]]], [960, [['Robinet', 200], ['41,000', 1700]]], [1100, [['Total', 1300], ['HT', 1380], ['49,250', 1700]]], [1160, [['TVA', 1300], ['9,358', 1700]]], [1220, [['Total', 1300], ['TTC', 1380], ['58,608', 1700]]]]));
+  assert.deepEqual([r.lines.map(l => l.label), r.totals.ht, r.totals.vat, r.totals.ttc, r.ttc], [['Collier', 'Robinet'], 49_250, 9_358, 58_608, false]);
+});
+test('a letter with figures here and there gives no lines', () => {
+  assert.deepEqual(readPage(tilted([[300, [['Remise de', 200], ['5,00', 500]]], [900, [['Livraison le', 200], ['12.30', 1400]]]])).lines, []);
+});
 test('ink becomes slanted boxes, and scores become words with their place', () => {
   const map = new Float32Array(200 * 100);
   for (let x = 20; x < 180; x++) for (let d = -4; d <= 4; d++) map[Math.round(30 + x * 0.1 + d) * 200 + x] = 0.9;

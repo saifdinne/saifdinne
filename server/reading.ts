@@ -59,17 +59,20 @@ function straighten(page: Page, lean: number, bend: number) {
 const NUMBER = /^-?\d{1,3}(?:[ .]?\d{3})*(?:[.,]\d{1,3})?$|^\d+(?:[.,]\d{1,3})?$/;
 const clean = (t: string) => t.replace(/^[|[\](){}_'"‘’:;.,-]+|[|[\](){}_'"‘’:;,-]+$/g, '').trim();
 
+/** A figure without the currency written against it. */
+const amountOf = (t: string) => clean(clean(t).replace(/^[£€$]|(?:[£€$]|dt|tnd)$/i, ''));
+
 /** Numbers of one row. "1 234,500" arrives as two words and is one number. */
 function numbers(words: Word[], v: number): Num[] {
   const out: Num[] = [];
   const list = [...words].sort((a, b) => a.x0 - b.x0);
   for (let i = 0; i < list.length; i++) {
     const w = list[i]!;
-    let text = clean(w.text), last = w;
+    let text = amountOf(w.text), last = w;
     if (!/\d/.test(text)) continue;
-    while (/^\d{1,3}$/.test(text.split(' ').at(-1)!) && list[i + 1] && /^\d{3}(?:[.,]\d{1,3})?$/.test(clean(list[i + 1]!.text)) && list[i + 1]!.x0 - last.x1 < (last.y1 - last.y0) * 0.75) {
+    while (/^\d{1,3}$/.test(text.split(' ').at(-1)!) && list[i + 1] && /^\d{3}(?:[.,]\d{1,3})?$/.test(amountOf(list[i + 1]!.text)) && list[i + 1]!.x0 - last.x1 < (last.y1 - last.y0) * 0.75) {
       last = list[++i]!;
-      text += ` ${clean(last.text)}`;
+      text += ` ${amountOf(last.text)}`;
     }
     if (!NUMBER.test(text)) continue;
     const value = parseMilli(text.replace(/^(\d{1,3})\.(\d{3}[.,]\d+)$/, '$1$2'));
@@ -142,8 +145,13 @@ export function readPage(page: Page): Reading {
   const body = rows.filter(r => r.v > top && !isTotal(r) && !near.includes(r));
   const found = body.map(r => ({ r, t: triples(r.nums) }));
   const candidates = found.flatMap(f => f.t.map(t => ({ ...t, r: f.r })));
-  if (!candidates.length) return { ...headOf(rows, size, top || page.height / 2), ttc: false, lines: [], ...readTotals(rows, null), text };
   const wide = page.width * 0.035;
+  if (!candidates.length) {
+    const found = namesAndAmounts(rows.filter(r => r.v > top && !near.includes(r)), page, size, wide), read = readTotals(rows, null);
+    // A simple paper has one total and does not say which. It is what has to be paid.
+    if (Object.values(read.totals).every(v => v == null)) read.totals.ttc = rows.filter(r => BARE.test(label(r)) && r.nums.length === 1 && r.nums[0]!.decimals > 1).at(-1)?.nums[0]!.value ?? null;
+    return { ...headOf(rows, size, top || found[0]?.v || page.height / 2), ttc: read.totals.ht == null && read.totals.ttc != null, lines: found.map(({ v: _v, ...l }) => l), ...read, text };
+  }
   const alike = (a: Triple & { r: Row }, b: Triple & { r: Row }) => Math.abs(a.qty.x1 - b.qty.x1) < wide * 1.6 && Math.abs(a.price.x1 - b.price.x1) < wide * 1.6 && Math.abs(a.amount.x1 - b.amount.x1) < wide * 1.6 && !a.cut === !b.cut;
   const score = (a: Triple & { r: Row }) => new Set(candidates.filter(b => alike(a, b)).map(b => b.r)).size + a.amount.x1 / page.width / 4 + a.price.x1 / page.width / 8;
   const lead = candidates.reduce((a, b) => (score(b) > score(a) ? b : a));
@@ -205,6 +213,22 @@ export function readPage(page: Page): Reading {
     ...headOf(rows, size, top || first), ttc, totals, charges, text,
     lines: lines.map(({ row: _row, ...l }) => ({ ...l, vat: l.vat ?? rate ?? null })),
   };
+}
+
+const BARE = /^total\b(?!.*(?:h\.?t|tva|ttc|remise))/;
+
+/**
+ * Simple papers, often written by hand, give a name and an amount and nothing else. The quantity and the price stay empty:
+ * nothing on the paper proves them. An amount without a name is kept too, for the person to say what it is.
+ */
+function namesAndAmounts(body: Row[], page: Page, size: number, wide: number): (ReadLine & { v: number })[] {
+  const end = body.findIndex(r => (isTotal(r) || /^(sous )?total\b|^tva\b/.test(label(r))) && r.nums.length > 0);
+  const rows = body.slice(0, end < 0 ? undefined : end).filter(r => !/\b(tel|fax|gsm)\b/.test(label(r))).map(r => ({ r, n: r.nums.filter(n => n.decimals > 1 && n.value > 0).at(-1) })).filter(x => x.n != null) as { r: Row; n: Num }[];
+  const name = (r: Row, n: Num) => r.words.filter(w => w.x1 < n.x0 && w.confidence > 35 && /[\p{L}\d]/u.test(w.text));
+  const named = (r: Row, n: Num) => name(r, n).some(w => /\p{L}{2}/u.test(w.text));
+  const column = rows.map(a => rows.filter(b => Math.abs(a.n.x1 - b.n.x1) < wide)).sort((a, b) => b.length - a.length)[0] ?? [];
+  if (column.filter(x => named(x.r, x.n)).length < 2) return [];
+  return column.map(({ r, n }) => ({ v: r.v, ...names(name(r, n), undefined, size), qty: null, price: null, amount: n.value, vat: null, box: boxOf(r, page, size) }));
 }
 
 const far = (n: Num, w: Word | undefined) => (w ? Math.abs(mid(n.x0, n.x1) - mid(w.x0, w.x1)) : -n.x1);
@@ -282,9 +306,9 @@ function headOf(rows: Row[], size: number, top: number): Pick<Reading, 'kind' | 
 
   let date: string | null = null;
   for (const { w } of above) {
-    const d = /(\d{2})[/.-](\d{2})[/.-](\d{4}|\d{2})(?!\d)/.exec(w.text);
+    const d = /(?<![\d/.-])(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?![\d/.-])/.exec(clean(w.text));
     if (!d) continue;
-    const iso = `${d[3]!.length === 2 ? `20${d[3]}` : d[3]}-${d[2]}-${d[1]}`;
+    const iso = `${d[3]!.length === 2 ? `20${d[3]}` : d[3]}-${d[2]!.padStart(2, '0')}-${d[1]!.padStart(2, '0')}`;
     if (!Number.isNaN(Date.parse(iso)) && new Date(iso).toISOString().startsWith(iso)) { date = iso; break; }
   }
   // The number is just below or to the right of its title.
