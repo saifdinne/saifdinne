@@ -1,0 +1,218 @@
+import { Camera, Plus, RotateCw, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import type { DocumentDetail, DocumentRow } from '../../../server/documents.ts';
+import { actionsFor, checkTotals, costOf, emptyLine, lineProblem, resembling, type Action, type Box, type DocKind, type DocLine, type Draft, type Totals } from '../../../shared/documents.ts';
+import { lineTotal, withVat } from '../../../shared/units.ts';
+import { post, uid, useApi, useCustomers, useProducts, type Product, type Row } from '../api.ts';
+import { preparePhoto } from '../photo.ts';
+import { Badge, date, dt, Empty, Field, FormModal, Loading, LocationPicker, Num, Page, ProductPicker, qt, qu, useAction, useSession } from '../ui.tsx';
+import { SupplierForm } from './purchases.tsx';
+
+const KINDS: Record<DocKind, string> = { invoice: 'Facture', delivery: 'Bon de livraison', quote: 'Devis', order: 'Bon de commande', credit: 'Avoir', other: 'Autre papier' };
+const DONE: Record<Action, string> = { receive: 'Entré en stock', attach: 'Rattaché', order: 'Commande préparée', quote: 'Devis client créé', keep: 'Gardé sans effet' };
+/** A photo is large and the shop Wi-Fi can be slow. */
+const UPLOAD = 60_000;
+
+/** Opens the camera on a phone, or the files on a PC. */
+export function PhotoButton({ documentId, label = 'Photographier un document' }: { documentId?: number; label?: string }) {
+  const { toast } = useSession();
+  const { busy, run } = useAction();
+  const navigate = useNavigate();
+  const input = useRef<HTMLInputElement>(null);
+  const send = (file: File) => run(async () => {
+    const r = await post<{ id: number; known: boolean }>('/documents/pages', { id: uid(), documentId: documentId ?? null, ...await preparePhoto(file) }, UPLOAD);
+    if (r.known) toast('Cette photo est déjà enregistrée.');
+    navigate(`/achats/documents/${r.id}`);
+  });
+  return <><button type="button" disabled={busy} onClick={() => input.current?.click()}><Camera size={18} />{busy ? 'Envoi de la photo…' : label}</button>
+    <input ref={input} type="file" accept="image/*" hidden aria-label={label} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) send(f); }} /></>;
+}
+
+export function DocumentList() {
+  const { data, error } = useApi<DocumentRow[]>('/documents');
+  if (!data) return <Loading error={error} />;
+  return <><p className="sub" style={{ marginBottom: 12 }}>Photographiez une facture, un bon de livraison ou un devis. Rackwell le lit, vous vérifiez, et rien ne change avant votre validation.</p>
+    <div className="sheet scroll">{data.length ? <table><thead><tr><th>Document</th><th>De</th><th>État</th><th className="r">Total TTC</th></tr></thead><tbody>{data.map(d => <tr key={d.id}>
+      <td><Link to={`/achats/documents/${d.id}`}>{d.kind ? KINDS[d.kind] : 'Document'} {d.number || `du ${date(d.at)}`}</Link><span className="sub">{date(d.at)}, {d.user}</span></td><td>{d.own ? 'Notre magasin' : d.supplier}</td>
+      <td>{d.reading ? <Badge>Lecture en cours</Badge> : d.status === 'open' ? <Badge tone="warn">À vérifier</Badge> : <Badge tone="good">{DONE[d.result!.action]}{d.result!.number && ` : ${d.result!.number}`}</Badge>}</td><td className="r">{d.ttc != null && dt(d.ttc)}</td></tr>)}</tbody></table> : <Empty title="Aucun document">Posez la feuille à plat, cadrez-la en entier et évitez les reflets.</Empty>}</div></>;
+}
+
+/** The part of the photo a line was read from, so that every figure can be compared with the paper. */
+function Strip({ file, box }: { file: string; box: Box }) {
+  const [size, setSize] = useState<[number, number] | null>(null);
+  const w = box.x1 - box.x0, h = box.y1 - box.y0;
+  return <div className="strip-view"><div className="strip" style={{ aspectRatio: size ? `${w * size[0]} / ${h * size[1]}` : '12 / 1' }}><img alt="Ligne sur le papier" src={`/api/documents/photos/${file}`} onLoad={e => setSize([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])}
+    style={{ width: `${100 / w}%`, transform: `translate(${-box.x0 * 100}%, ${-box.y0 * 100}%)` }} /></div></div>;
+}
+
+export function DocumentPage() {
+  const id = Number(useParams().id);
+  const { data, error, reload } = useApi<DocumentDetail>(`/documents/${id}`);
+  const { data: products } = useProducts();
+  const { data: suppliers } = useApi<Row[]>('/suppliers');
+  const reading = data?.pages.some(p => p.status === 'reading');
+  useEffect(() => { if (!reading) return; const t = setInterval(reload, 1500); return () => clearInterval(t); }, [reading, reload]);
+  if (!data || !products || !suppliers) return <Page title="Document"><Loading error={error} /></Page>;
+  return <Editor key={id} data={data} reload={reload} products={products} suppliers={suppliers} />;
+}
+
+function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; reload: () => void; products: Product[]; suppliers: Row[] }) {
+  const { can, toast, settings } = useSession();
+  const { busy, run } = useAction();
+  const navigate = useNavigate();
+  const { data: plan } = useApi('/layout');
+  const { data: customers } = useCustomers();
+  const [d, setD] = useState(data.draft);
+  const [dirty, setDirty] = useState(false);
+  const [focus, setFocus] = useState<number | null>(null);
+  const [only, setOnly] = useState(false);
+  const [modal, setModal] = useState<'supplier' | { product: number } | null>(null);
+  const [opId] = useState(uid);
+  const version = useRef(data.version), latest = useRef(d), saving = useRef<Promise<void> | null>(null);
+  latest.current = d;
+  // Another device, or the reader, changed the document. Nothing typed here is replaced.
+  useEffect(() => { if (data.version > version.current && !dirty && !saving.current) { version.current = data.version; setD(data.draft); } }, [data, dirty]);
+
+  const save = async (next: Draft): Promise<void> => {
+    await saving.current?.catch(() => {});
+    const job = (async () => {
+      const r = await post<DocumentDetail>(`/documents/${data.id}`, { version: version.current, draft: next });
+      version.current = r.version;
+      // Something typed during the request stays, and is saved next.
+      if (latest.current === next) { setD(r.draft); setDirty(false); }
+    })();
+    saving.current = job;
+    try { await job; } catch (e) { if ((e as { code?: string }).code === 'changed') { setDirty(false); version.current = 0; reload(); } throw e; } finally { if (saving.current === job) saving.current = null; }
+  };
+  const edit = (x: Partial<Draft>) => { setD(o => ({ ...o, ...x })); setDirty(true); };
+  /** For choices the server answers to, such as the supplier whose codes it knows. */
+  const choose = (x: Partial<Draft>) => { const next = { ...latest.current, ...x }; latest.current = next; setD(next); setDirty(true); run(() => save(next)); };
+  const line = (i: number, x: Partial<DocLine>) => edit({ lines: d.lines.map((l, j) => (j === i ? { ...l, ...x } : l)) });
+  useEffect(() => { if (!dirty || busy) return; const t = setTimeout(() => { save(latest.current).catch(e => toast((e as Error).message, true)); }, 900); return () => clearTimeout(t); }, [d, dirty, busy]);
+
+  const byId = useMemo(() => new Map(products.map(p => [p.id, p])), [products]);
+  const reading = data.pages.some(p => p.status === 'reading'), failed = data.pages.some(p => p.status === 'failed');
+  const open = data.status === 'open', locked = !open || reading;
+  const actions = actionsFor(d), action = actions[0];
+  const buying = action === 'receive', check = checkTotals(d);
+  const live = d.lines.filter(l => !l.skip);
+  const needs = (l: DocLine) => !l.skip && (!!lineProblem(l) || (!d.own && !l.productId) || (buying && (l.delivered == null || (l.delivered > 0 && !l.locationId))));
+  const waiting = d.lines.filter(needs).length;
+  const cost = (l: DocLine) => costOf(d, l, byId.get(l.productId!)?.vatRate ?? settings.vatRate) ?? 0;
+  const debt = live.reduce((a, l) => a + withVat(lineTotal(l.delivered ?? 0, cost(l)), l.vat ?? byId.get(l.productId!)?.vatRate ?? settings.vatRate), 0) + (d.totals.stamp ?? 0);
+  const receipt = data.receipts.find(r => r.id === d.receiptId);
+  const ready = !!action && (d.own || !!d.supplierId || action === 'keep') && (action === 'keep' || action === 'attach' || (live.length > 0 && live.every(l => (d.own ? l.productId || l.label : l.productId) && l.price != null && (buying ? l.delivered != null && (!l.delivered || l.locationId) : l.qty))));
+  const allowed = action !== 'order' || can('purchases.write') ? action !== 'quote' || can('sales.sell') : false;
+
+  const confirmAs = (a: Action, ask?: string) => { if (ask && !confirm(ask)) return; run(async () => {
+    if (dirty || saving.current) await save(latest.current);
+    const r = await post<{ number: string | null; pendingId?: number }>(`/documents/${data.id}/confirm`, { id: opId, version: version.current, action: a });
+    toast(r.pendingId ? "Réception envoyée à l'administrateur : elle diffère de la commande." : a === 'keep' ? 'Document gardé' : `${DONE[a]} : ${r.number}`);
+  }); };
+  const readAgain = (page: DocumentDetail['pages'][number], turn: number) => run(async () => {
+    if (d.lines.some(l => l.page === page.id && (l.productId || l.delivered != null)) && !confirm('Relire remplace les lignes de cette page. Continuer ?')) return;
+    if (dirty) await save(latest.current);
+    const blob = await (await fetch(`/api/documents/photos/${page.file}`)).blob();
+    const { photo, clean } = await preparePhoto(blob, turn);
+    await post(`/documents/pages/${page.id}/read`, turn ? { photo, clean } : { clean }, UPLOAD);
+  });
+
+  const label = action === 'receive' ? "Valider l'entrée en stock" : action === 'attach' ? `Rattacher à ${receipt?.number ?? 'la réception'}` : action === 'order' ? 'Préparer la commande' : action === 'quote' ? 'Créer le devis client' : 'Garder ce document';
+  const effect = action === 'receive' ? `${live.filter(l => l.delivered).length} article(s) entrent en stock. ${dt(debt)} s'ajoutent à ce que nous devons au fournisseur${d.totals.ttc != null && Math.abs(debt - d.totals.ttc) > 10 ? `, le papier dit ${dt(d.totals.ttc)}` : ''}.`
+    : action === 'attach' ? `Le stock et la dette ne changent pas : la marchandise est déjà entrée.${receipt && d.totals.ttc != null && Math.abs(receipt.total - d.totals.ttc) > 10 ? ` Attention, la réception vaut ${dt(receipt.total)} et le papier ${dt(d.totals.ttc)}.` : ''}`
+      : action === 'order' ? "Un devis n'ajoute rien au stock. Il prépare une commande, à approuver ensuite." : action === 'quote' ? "Le devis pourra être repris au comptoir. Le stock ne change pas." : 'Le stock et les comptes ne changent pas.';
+
+  return <Page wide title={`${d.kind ? KINDS[d.kind] : 'Document'} ${d.number}`} actions={<Link className="button" to="/achats?onglet=documents">Tous les documents</Link>}>
+    {reading && <div className="notice" role="status">Lecture du document en cours. Cela prend quelques secondes, parfois une minute sur un ancien PC.</div>}
+    {failed && open && <div className="notice warn">La lecture n'a pas abouti. Relisez la page, ou tapez les lignes à la main.</div>}
+    {open && !reading && !failed && !d.lines.length && <div className="notice warn">Aucune ligne n'a été reconnue. Si la photo est de travers, tournez-la. Sinon reprenez-la de plus près, à plat, ou tapez les lignes à la main.</div>}
+    {data.status === 'done' && data.result && <div className={`notice ${data.pending?.status === 'rejected' ? 'warn' : 'good'}`}>{data.pending ? { pending: "En attente de l'accord de l'administrateur, dans Achats.", approved: `Entré en stock : ${data.pending.number}.`, rejected: 'La réception a été refusée. Le stock n\'a pas changé.' }[data.pending.status] : `${DONE[data.result.action]}${data.result.number ? ` : ${data.result.number}` : ''}.`} {data.result.action === 'quote' && 'Reprenez-le au comptoir.'} {data.pending?.status === 'rejected' && <button disabled={busy} onClick={() => run(() => post(`/documents/${data.id}/reopen`))}>Corriger et renvoyer</button>}</div>}
+    {data.status === 'dismissed' && <div className="notice">Ce document a été supprimé.</div>}
+    {data.status !== 'dismissed' && <div className="doc">
+      <div className="doc-photos">{data.pages.map((p, i) => <div key={p.id}><a className="doc-page" href={`/api/documents/photos/${p.file}`} target="_blank" rel="noreferrer"><img src={`/api/documents/photos/${p.file}`} alt={`Page ${i + 1} du document`} />
+        {focus != null && d.lines[focus]?.page === p.id && d.lines[focus]!.box && <mark style={{ left: `${d.lines[focus]!.box!.x0 * 100}%`, top: `${d.lines[focus]!.box!.y0 * 100}%`, width: `${(d.lines[focus]!.box!.x1 - d.lines[focus]!.box!.x0) * 100}%`, height: `${(d.lines[focus]!.box!.y1 - d.lines[focus]!.box!.y0) * 100}%` }} />}</a>
+        {open && <div className="actions" style={{ marginTop: 8 }}><button disabled={busy || reading} onClick={() => readAgain(p, 1)}><RotateCw size={16} />Tourner et relire</button>{p.status === 'failed' && <button disabled={busy || reading} onClick={() => readAgain(p, 0)}>Relire</button>}</div>}</div>)}
+        {open && <PhotoButton documentId={data.id} label="Ajouter une page" />}</div>
+
+      <fieldset disabled={locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+        <section className="sheet"><div className="body grid">
+          <Field label="Type de document"><select value={d.kind ?? ''} onChange={e => choose({ kind: (e.target.value || null) as DocKind | null })}><option value="">À préciser</option>{Object.entries(KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+          <Field label="Qui a écrit ce document ?"><select value={d.own === null ? '' : d.own ? 'own' : 'supplier'} onChange={e => choose({ own: e.target.value ? e.target.value === 'own' : null })}><option value="">À préciser</option><option value="supplier">Un fournisseur</option><option value="own">Notre magasin, pour un client</option></select></Field>
+          {d.own === false && <Field label="Fournisseur"><select value={d.supplierId ?? ''} onChange={e => choose({ supplierId: Number(e.target.value) || null })}><option value="">Choisir</option>{suppliers.filter(s => s.active || s.id === d.supplierId).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>{!d.supplierId && open && can('suppliers.write') && <button type="button" className="link" style={{ justifySelf: 'start' }} onClick={() => setModal('supplier')}>Nouveau fournisseur</button>}</Field>}
+          {d.own && <Field label="Client"><select value={d.customerId ?? ''} onChange={e => edit({ customerId: Number(e.target.value) || null })}><option value="">Sans client</option>{customers?.filter(c => c.active).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>}
+          <Field label="Numéro du document"><input value={d.number} maxLength={60} onChange={e => edit({ number: e.target.value })} /></Field>
+          <Field label="Date"><input type="date" value={d.date ?? ''} onChange={e => edit({ date: e.target.value || null })} /></Field>
+          <Field label="Prix du papier"><select value={d.ttc ? 'ttc' : 'ht'} onChange={e => edit({ ttc: e.target.value === 'ttc' })}><option value="ht">Hors taxe (HT)</option><option value="ttc">Taxe comprise (TTC)</option></select></Field>
+          {d.own === false && (d.kind === 'invoice' || d.kind === 'delivery') && <>
+            <Field label="Marchandise" hint="Pour ne pas la compter deux fois"><select value={d.receiptId ?? ''} onChange={e => choose({ receiptId: Number(e.target.value) || null, ...(e.target.value ? { orderId: null } : {}) })}><option value="">Elle arrive maintenant</option>{data.receipts.map(r => <option key={r.id} value={r.id}>Déjà reçue : {r.number}{r.doc_number && ` (${r.doc_number})`}, {date(r.at)}</option>)}</select></Field>
+            {!d.receiptId && data.orders.length > 0 && <Field label="Commande"><select value={d.orderId ?? ''} onChange={e => edit({ orderId: Number(e.target.value) || null })}><option value="">Sans commande</option>{data.orders.map(o => <option key={o.id} value={o.id}>{o.number}, {date(o.at)}</option>)}</select></Field>}</>}
+        </div></section>
+
+        {open && data.twin && !d.receiptId && <div className="notice warn">Le numéro {d.number} de ce fournisseur est déjà enregistré{data.twin.receipt ? ` dans la réception ${data.twin.number}` : ''}. {data.twin.document && <Link to={`/achats/documents/${data.twin.document}`}>Voir l'autre document</Link>}</div>}
+        {open && data.already && !data.twin && buying && <div className="notice warn">Des articles de cette facture sont entrés le {date(data.already.at)} avec la réception {data.already.number}. S'il s'agit de la même marchandise, <button type="button" className="link" onClick={() => choose({ receiptId: data.already!.id, orderId: null })}>rattachez la facture à cette réception</button>.</div>}
+
+        <section className="sheet"><header><h2>Totaux du papier</h2></header><div className="body">
+          <div className="doc-line" style={{ padding: 0, border: 0 }}><div className="fields">{([['ht', 'Total HT'], ['vat', 'TVA'], ['stamp', 'Timbre'], ['ttc', 'Total TTC']] as [keyof Totals, string][]).map(([k, t]) => <Field key={k} label={t}><Num money value={d.totals[k]} onChange={v => edit({ totals: { ...d.totals, [k]: v } })} /></Field>)}</div></div>
+          {!reading && d.lines.length > 0 && <div style={{ marginTop: 12 }}>{check.ok ? <p className="good">Les lignes, la TVA et les totaux concordent.</p> : check.problems.map(p => <p key={p} className="warn">{p}</p>)}</div>}</div></section>
+
+        <section className="sheet"><header><h2>Lignes ({d.lines.length})</h2><div className="actions">{waiting > 0 && open && <label className="check"><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} />Seulement à compléter ({waiting})</label>}
+          {buying && live.some(l => l.delivered == null && l.qty != null) && <button type="button" onClick={() => edit({ lines: d.lines.map(l => (l.skip || l.delivered != null ? l : { ...l, delivered: l.qty })) })}>Tout est arrivé</button>}</div></header>
+          {d.lines.map((l, i) => (!only || needs(l) || focus === i) && <div key={i} onFocus={() => setFocus(i)}><LineEditor line={l} draft={d} n={i + 1} file={data.pages.find(p => p.id === l.page)?.file} products={products} product={byId.get(l.productId!)} locations={plan?.locations ?? []} buying={buying} ask={needs(l) && open} lastCost={data.lastCosts[l.productId!]}
+            onChange={x => line(i, x)} onRemove={() => edit({ lines: d.lines.filter((_, j) => j !== i) })} onNew={() => setModal({ product: i })} /></div>)}
+          {!d.lines.length && !reading && <Empty title="Aucune ligne" />}
+          {open && <div className="body"><button type="button" onClick={() => { setOnly(false); edit({ lines: [...d.lines, emptyLine()] }); }}><Plus size={16} />Ajouter une ligne</button></div>}</section>
+
+        {open && !reading && <section className="sheet"><div className="body" style={{ display: 'grid', gap: 12 }}>
+          {!action ? <p className="warn">Précisez le type de document et qui l'a écrit.</p> : <p>{effect}</p>}
+          {action && !ready && <p className="warn">{!d.own && !d.supplierId ? 'Choisissez le fournisseur.' : `Il reste ${waiting || 'des'} ligne(s) à compléter.`}</p>}
+          <div className="actions" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="danger" disabled={busy} onClick={() => { if (confirm('Supprimer ce brouillon et ses photos ?')) run(async () => { await post(`/documents/${data.id}/dismiss`); navigate('/achats?onglet=documents'); }); }}>Supprimer</button>
+            {action !== 'keep' && actions.includes('keep') && <button type="button" disabled={busy} onClick={() => confirmAs('keep', 'Garder la photo sans rien ajouter au stock ni aux comptes ?')}>Garder sans effet</button>}
+            {action && allowed && <button type="button" className="primary" disabled={busy || !ready} onClick={() => confirmAs(action, check.ok || action === 'keep' ? undefined : `${check.problems.join('\n')}\n\nValider quand même ?`)}>{label}</button>}</div></div></section>}
+      </fieldset></div>}
+    {modal === 'supplier' && <SupplierForm supplier={{}} onClose={() => setModal(null)} onSaved={supplierId => choose({ supplierId })} />}
+    {modal && typeof modal === 'object' && d.lines[modal.product] && <NewProduct line={d.lines[modal.product]!} onClose={() => setModal(null)} onSaved={productId => line(modal.product, { productId, unitId: null })} />}
+  </Page>;
+}
+
+function LineEditor({ line: l, draft: d, n, file, products, product: p, locations, buying, ask, lastCost, onChange, onRemove, onNew }: { line: DocLine; draft: Draft; n: number; file?: string; products: Product[]; product?: Product; locations: { id: number; code: string }[]; buying: boolean; ask: boolean; lastCost?: number; onChange: (x: Partial<DocLine>) => void; onRemove: () => void; onNew: () => void }) {
+  const { can } = useSession();
+  const problem = lineProblem(l);
+  const near = useMemo(() => (l.productId || l.skip ? [] : resembling(products, l.label)), [products, l.label, l.productId, l.skip]);
+  const take = (x: Product, unitId: number | null = null) => onChange({ productId: x.id, unitId, locationId: x.defaultLocationId ?? x.stock[0]?.locationId ?? null });
+  const factor = p?.units.find(u => u.id === l.unitId)?.factor ?? 1000;
+  const each = p && l.price != null ? ((costOf(d, l, p.vatRate) ?? 0) * 1000) / factor : null;
+  const odd = !d.own && each && lastCost ? each / lastCost : 1;
+  if (l.skip) return <div className="doc-line off"><div className="split"><span>{l.label || l.ref || `Ligne ${n}`} (ignorée)</span><button type="button" className="link" onClick={() => onChange({ skip: false })}>Reprendre</button></div></div>;
+  return <div className={ask ? 'doc-line check' : 'doc-line'} role="group" aria-label={`Ligne ${n}`}>
+    {file && l.box && <Strip file={file} box={l.box} />}
+    <div className="fields" style={{ gridTemplateColumns: 'minmax(90px, 1fr) minmax(0, 3fr) auto' }}><Field label="Référence"><input value={l.ref} maxLength={60} onChange={e => onChange({ ref: e.target.value })} /></Field><Field label="Nom sur le papier"><input value={l.label} maxLength={200} onChange={e => onChange({ label: e.target.value })} /></Field>
+      <button type="button" className="icon" style={{ alignSelf: 'end' }} aria-label={`Ignorer la ligne ${n}`} title={l.page ? 'Ignorer cette ligne' : 'Retirer cette ligne'} onClick={() => (l.page ? onChange({ skip: true }) : onRemove())}><Trash2 size={16} /></button></div>
+    <div className="fields"><Field label="Quantité"><Num value={l.qty} onChange={qty => onChange({ qty })} /></Field><Field label={d.ttc ? 'Prix net TTC' : 'Prix net HT'}><Num money value={l.price} onChange={price => onChange({ price })} /></Field><Field label={d.ttc ? 'Montant TTC' : 'Montant HT'}><Num money value={l.amount} onChange={amount => onChange({ amount })} /></Field>
+      <Field label="TVA (%)"><input className="num" type="number" min={0} max={100} value={l.vat ?? ''} placeholder={p ? String(p.vatRate) : ''} onChange={e => onChange({ vat: e.target.value === '' ? null : Math.min(100, Math.max(0, Math.round(Number(e.target.value)))) })} /></Field></div>
+    {problem && <p className="warn">{problem.text} {problem.qty && <button type="button" className="link" onClick={() => onChange({ qty: problem.qty })}>Le prix et le montant donnent {qt(problem.qty)}. Corriger</button>}</p>}
+    {p ? <div className="split"><span><b>{p.name}</b> <span className="sub">{p.sku}</span></span><button type="button" className="link" onClick={() => onChange({ productId: null, unitId: null, locationId: null })}>Changer</button></div>
+      : <><ProductPicker products={products.filter(x => x.active)} onPick={take} placeholder="Quel est cet article chez nous ?" />
+        <div className="picks">{near.map(x => <button type="button" key={x.id} onClick={() => take(x)}>{x.name}</button>)}{can('products.write') && <button type="button" onClick={onNew}><Plus size={16} />Créer l'article</button>}</div></>}
+    {p && <div className="fields">
+      <Field label="Le papier compte en"><select value={l.unitId ?? ''} onChange={e => onChange({ unitId: Number(e.target.value) || null })}><option value="">{p.baseUnit}</option>{p.units.map(u => <option key={u.id} value={u.id}>{u.name} ({qu(u.factor, p.baseUnit)})</option>)}</select></Field>
+      {buying && <><Field label="Quantité livrée" hint={l.delivered != null && l.unitId ? `= ${qu(Math.round((l.delivered * factor) / 1000), p.baseUnit)}` : l.qty != null && l.delivered == null ? 'Comptez avant de remplir' : undefined}><Num value={l.delivered} onChange={delivered => onChange({ delivered })} /></Field>
+        <div className="field" style={{ gridColumn: 'span 2' }}><span>Ranger à</span><LocationPicker locations={locations} value={l.locationId} onChange={locationId => onChange({ locationId })} /></div></>}</div>}
+    {buying && l.delivered != null && l.qty != null && l.delivered !== l.qty && <p className="warn">Livré {qt(l.delivered)} sur {qt(l.qty)}. Seul ce qui est livré entre en stock et s'ajoute à la dette.</p>}
+    {p && (odd > 1.3 || odd < 0.7) && <p className="warn">{dt(Math.round(each!))} HT par {p.baseUnit}, contre {dt(Math.round(lastCost!))} à la dernière livraison. Vérifiez si le papier compte en {p.baseUnit} ou en boîte.</p>}
+  </div>;
+}
+
+function NewProduct({ line, onClose, onSaved }: { line: DocLine; onClose: () => void; onSaved: (id: number) => void }) {
+  const { settings, can, toast } = useSession();
+  const [name, setName] = useState(line.label);
+  const [unit, setUnit] = useState('pièce');
+  const [price, setPrice] = useState<number | null>(null);
+  return <FormModal title="Nouvel article" action="Créer l'article" onClose={onClose} onSubmit={async () => {
+    const r = await post<{ id: number }>('/products', { name, baseUnit: unit, price: price ?? 0, vatRate: line.vat ?? settings.vatRate, minStock: 0, maxStock: 0, units: [], barcodes: [] });
+    toast('Article créé'); onSaved(r.id); onClose();
+  }}><Field wide label="Nom"><input required autoFocus value={name} onChange={e => setName(e.target.value)} /></Field>
+    <Field label="Unité de base" hint="La plus petite que vous vendez : pièce, m, kg"><input required maxLength={30} value={unit} onChange={e => setUnit(e.target.value)} /></Field>
+    {can('prices.write') && <Field label="Prix de vente TTC" hint="Peut être rempli plus tard"><Num money value={price} onChange={setPrice} /></Field>}</FormModal>;
+}

@@ -5,6 +5,7 @@
 import { rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { hashPassword } from './auth.ts';
+import { photosOf } from './backup.ts';
 import { saveProduct } from './catalog.ts';
 import { ALL_PERMISSIONS, EMPLOYEE_PERMISSIONS } from '../shared/permissions.ts';
 import { clock, Db, type Ctx } from './db.ts';
@@ -15,6 +16,7 @@ import * as stock from './stock.ts';
 
 const file = resolve('data/demo.db');
 for (const end of ['', '-wal', '-shm']) rmSync(file + end, { force: true });
+rmSync(photosOf(file), { recursive: true, force: true });
 const db = new Db(file);
 const DAY = 864e5, real = Date.now();
 let seed = 7;

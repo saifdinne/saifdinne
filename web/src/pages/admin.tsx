@@ -3,8 +3,8 @@ import { useSearchParams } from 'react-router-dom';
 import { post, useApi, type Row } from '../api.ts';
 import { Badge, dateTime, Empty, Field, FormModal, Loading, LocationPicker, Num, Page, Tabs, useAction, useSession } from '../ui.tsx';
 
-export const ACTIONS: Record<string, string> = { create: 'Création', update: 'Modification', save: 'Enregistrement', import: 'Import', transfer: 'Déplacement', adjust: 'Écart signalé', approve: 'Validation', reject: 'Refus', approved: 'Approbation', cancelled: 'Annulation', receive: 'Réception', submit: 'Envoi pour accord', return: 'Retour', pay: 'Paiement fournisseur', payment: 'Paiement client', open: 'Ouverture', close: 'Fermeture', cleared: 'Paiement confirmé', bounced: 'Impayé', download: 'Téléchargement' };
-const ENTITIES: Record<string, string> = { product: 'article', sale: 'vente', user: 'utilisateur', role: 'rôle', settings: 'réglages', cash: 'caisse', customer: 'client', supplier: 'fournisseur', order: 'commande', receipt: 'réception', adjustment: 'écart', count: 'inventaire', rack: 'rayon', site: 'site', expense: 'dépense', payment: 'paiement', backup: 'sauvegarde' };
+export const ACTIONS: Record<string, string> = { create: 'Création', update: 'Modification', save: 'Enregistrement', import: 'Import', transfer: 'Déplacement', adjust: 'Écart signalé', approve: 'Validation', reject: 'Refus', approved: 'Approbation', cancelled: 'Annulation', receive: 'Réception', submit: 'Envoi pour accord', return: 'Retour', pay: 'Paiement fournisseur', payment: 'Paiement client', open: 'Ouverture', close: 'Fermeture', cleared: 'Paiement confirmé', bounced: 'Impayé', download: 'Téléchargement', confirm: 'Validation', dismiss: 'Suppression' };
+const ENTITIES: Record<string, string> = { product: 'article', sale: 'vente', user: 'utilisateur', role: 'rôle', settings: 'réglages', cash: 'caisse', customer: 'client', supplier: 'fournisseur', order: 'commande', receipt: 'réception', adjustment: 'écart', count: 'inventaire', rack: 'rayon', site: 'site', expense: 'dépense', payment: 'paiement', backup: 'sauvegarde', document: 'document' };
 
 export function Admin() {
   const { can } = useSession();

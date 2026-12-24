@@ -1,5 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statfsSync, statSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { now, today } from './db.ts';
 
@@ -11,6 +11,9 @@ export const paths = () => {
   const file = resolve(process.env.RACKWELL_DB || 'data/rackwell.db');
   return { file, dir: resolve(process.env.RACKWELL_BACKUPS || join(file, '..', 'backups')), second: process.env.RACKWELL_BACKUP_COPY ? resolve(process.env.RACKWELL_BACKUP_COPY) : null };
 };
+
+/** Photos of documents, in a folder of their own for each database, so that the demo never mixes with the shop. */
+export const photosOf = (file: string) => join(dirname(file), `${basename(file, '.db')}-documents`);
 
 /** Writes a checked copy of a database. The target only appears once it is complete. */
 export const snapshot = (source: string, target: string) => new Promise<void>((done, failed) => {
@@ -56,6 +59,7 @@ export class Backups {
         copyFileSync(target, `${copy}.partiel`);
         renameSync(`${copy}.partiel`, copy);
         prune(this.second);
+        copyNew(photosOf(this.file), join(this.second, basename(photosOf(this.file))));
       } catch (e) {
         console.error(now(), 'La deuxième copie a échoué :', e);
         problems.push("La copie de secours sur l'autre disque a échoué. Vérifiez que la clé ou le disque est branché.");
@@ -71,4 +75,11 @@ export class Backups {
 
 function prune(dir: string) {
   for (const old of readdirSync(dir).filter(f => DAILY.test(f)).sort().slice(0, -KEEP)) rmSync(join(dir, old));
+}
+/** A photo never changes once written, so only the new ones are copied. */
+function copyNew(from: string, to: string) {
+  if (!existsSync(from)) return;
+  mkdirSync(to, { recursive: true });
+  const there = new Set(readdirSync(to));
+  for (const f of readdirSync(from)) if (f.endsWith('.jpg') && !there.has(f)) { copyFileSync(join(from, f), join(to, `${f}.partiel`)); renameSync(join(to, `${f}.partiel`), join(to, f)); }
 }

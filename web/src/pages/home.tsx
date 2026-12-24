@@ -10,7 +10,7 @@ export function HomePage() {
   if (!d) return <Page title={`Bonjour ${user.name}`}><Loading error={error} /></Page>;
   const today = d.days?.at(-1);
   const tasks: [number, string, string][] = ([
-    [d.pendingAdjustments, 'Écarts de stock à valider', '/stock?onglet=valider'], [d.pendingCounts, 'Comptages à valider', '/stock?onglet=comptage'], [d.draftOrders, 'Commandes à approuver', '/achats'], [d.pendingReceipts, 'Réceptions différentes de la commande, à valider', '/achats?onglet=commandes'],
+    [d.pendingAdjustments, 'Écarts de stock à valider', '/stock?onglet=valider'], [d.pendingCounts, 'Comptages à valider', '/stock?onglet=comptage'], [d.draftOrders, 'Commandes à approuver', '/achats'], [d.pendingReceipts, 'Réceptions différentes de la commande, à valider', '/achats?onglet=commandes'], [d.openDocuments, 'Documents photographiés à vérifier', '/achats?onglet=documents'],
     [d.sharedCodes, 'Codes utilisés par plusieurs articles', '/articles?filtre=codes'],
     [d.noPrice, 'Articles sans prix de vente', '/articles?filtre=prix'], [d.dueSoon ?? 0, 'Traites à échéance sous 7 jours', '/rapports?onglet=cheques'],
   ] as [number, string, string][]).filter(([n]) => n > 0);
@@ -39,6 +39,7 @@ function describe(r: any) {
   if (r.entity === 'cash') return `Écart de caisse : ${dt(x.difference)}`;
   if (r.entity === 'sale') return <Link to={`/ventes/${r.entity_id}`}>{x.number} : {x.flags?.join(' ')}</Link>;
   if (r.entity === 'receipt') return `Réception sans commande : ${x.number}, ${dt(x.total)}`;
+  if (r.entity === 'document') return <Link to={`/achats/documents/${r.entity_id}`}>Document {x.number} : {x.flags?.join(' ')}</Link>;
   if (r.entity === 'payment') return `Paiement impayé : ${dt(x.amount)}`;
   return `${ACTIONS[r.action] ?? r.action}`;
 }

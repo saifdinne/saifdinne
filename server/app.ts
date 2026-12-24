@@ -5,10 +5,12 @@ import statics from '@fastify/static';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ALL_PERMISSIONS, PERMISSIONS, type Permission } from '../shared/permissions.ts';
+import { DOC_KINDS } from '../shared/documents.ts';
 import { formatQty } from '../shared/units.ts';
 import * as auth from './auth.ts';
 import type { Backups } from './backup.ts';
 import * as catalog from './catalog.ts';
+import { Documents, type Reader } from './documents.ts';
 import { AppError, audit, need, now, settings, today, type Ctx, type Db } from './db.ts';
 import * as money from './money.ts';
 import * as purchases from './purchases.ts';
@@ -32,7 +34,7 @@ const username = z.string().trim().regex(/^[\w.-]{3,40}$/, "L'identifiant doit a
 const password = z.string().min(8, 'Le mot de passe doit avoir au moins 8 caractères.').max(200);
 const day = z.iso.date();
 
-export function buildApp(db: Db, opts: { dist?: string; backups?: Backups } = {}) {
+export function buildApp(db: Db, opts: { dist?: string; backups?: Backups; /** Folder of the photographed documents. */ photos?: string; reader?: Reader } = {}) {
   const app = Fastify({ bodyLimit: 8 * 1024 * 1024, forceCloseConnections: true });
   app.register(cookie);
 
@@ -60,6 +62,7 @@ export function buildApp(db: Db, opts: { dist?: string; backups?: Backups } = {}
     app.get(`/api${path}`, async req => fn(ctxOf(req), { params: req.params, query: req.query }));
   const post = <T extends z.ZodType>(path: string, schema: T, fn: (ctx: Ctx, body: z.infer<T>, params: any) => unknown) =>
     app.post(`/api${path}`, async req => { const ctx = ctxOf(req); return fn(ctx, schema.parse(req.body ?? {}), req.params); });
+  const large = (path: string) => (app.post as Function).bind(app, `/api${path}`, { bodyLimit: 24 * 1024 * 1024 });
   const none = z.object({}).passthrough();
   const num = (v: string) => id.parse(Number(v));
 
@@ -131,6 +134,31 @@ export function buildApp(db: Db, opts: { dist?: string; backups?: Backups } = {}
     lines: z.array(z.object({ productId: id, unitId: id.nullable(), orderLineId: id.nullable().optional(), qty, unitCost: amount.nullable(), locationId: id })).min(1).max(300) }), (ctx, b) => purchases.receive(ctx, b));
   get('/receipts/pending', ctx => purchases.pendingReceipts(ctx));
   post('/receipts/:id/decide', decision, (ctx, b, p) => purchases.decideReceipt(ctx, num(p.id), b.approve));
+
+  /* Photographed documents */
+  const documents = new Documents(db, opts.photos ?? null, opts.reader);
+  const jpeg = z.string().max(11e6).regex(/^[A-Za-z0-9+/]+=*$/, "Cette photo n'est pas lisible.").transform(s => Buffer.from(s, 'base64'));
+  const box = z.object({ x0: z.number(), y0: z.number(), x1: z.number(), y1: z.number() }).nullable();
+  const maybe = amount.nullable(), ref = id.nullable();
+  const draft = z.object({
+    kind: z.enum(DOC_KINDS).nullable(), own: z.boolean().nullable(), supplierId: ref, customerId: ref, number: z.string().trim().max(60), date: dueDate, ttc: z.boolean(), orderId: ref, receiptId: ref,
+    totals: z.object({ ht: maybe, vat: maybe, stamp: maybe, ttc: maybe }),
+    lines: z.array(z.object({ ref: z.string().trim().max(60), label: z.string().trim().max(200), qty: maybe, price: maybe, amount: maybe, vat: z.number().int().min(0).max(100).nullable(), page: ref, box,
+      productId: ref, unitId: ref, delivered: maybe, locationId: ref, skip: z.boolean() })).max(300),
+  });
+  get('/documents', ctx => documents.list(ctx));
+  get('/documents/:id', (ctx, r) => documents.detail(ctx, num(r.params.id)));
+  large('/documents/pages')(async (req: FastifyRequest) => documents.addPage(ctxOf(req), z.object({ id: opId, documentId: ref.default(null), photo: jpeg, clean: jpeg }).parse(req.body)));
+  large('/documents/pages/:id/read')(async (req: FastifyRequest) => documents.readAgain(ctxOf(req), num((req.params as any).id), z.object({ photo: jpeg.optional(), clean: jpeg }).parse(req.body)));
+  post('/documents/:id', z.object({ version: id, draft }), (ctx, b, p) => documents.save(ctx, num(p.id), b.version, b.draft));
+  post('/documents/:id/confirm', z.object({ id: opId, version: id, action: z.enum(['receive', 'attach', 'order', 'quote', 'keep']) }), (ctx, b, p) => documents.confirm(ctx, num(p.id), b));
+  post('/documents/:id/dismiss', none, (ctx, _b, p) => documents.dismiss(ctx, num(p.id)));
+  post('/documents/:id/reopen', none, (ctx, _b, p) => documents.reopen(ctx, num(p.id)));
+  app.get('/api/documents/photos/:file', async (req, reply) => {
+    const file = documents.photo(ctxOf(req), String((req.params as any).file));
+    return reply.header('Content-Type', 'image/jpeg').header('Cache-Control', 'private, max-age=31536000, immutable').send(createReadStream(file));
+  });
+  app.addHook('onClose', () => documents.close());
   get('/replenishment', ctx => reports.replenishment(ctx));
 
   /* Customers and sales */

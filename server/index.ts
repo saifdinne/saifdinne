@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from './app.ts';
-import { Backups, paths } from './backup.ts';
+import { Backups, paths, photosOf } from './backup.ts';
 import { Db, now } from './db.ts';
 
 const where = paths();
@@ -15,7 +15,7 @@ const db = new Db(where.file, (raw, version) => {
   raw.prepare('VACUUM INTO ?').run(join(where.dir, `avant-mise-a-jour-v${version}-${now().replace(/\D/g, '').slice(0, 14)}.db`));
 });
 const backups = new Backups(where);
-const app = buildApp(db, { backups });
+const app = buildApp(db, { backups, photos: photosOf(where.file) });
 
 let closing = false;
 async function close(code: number) {

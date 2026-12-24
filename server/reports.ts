@@ -20,6 +20,7 @@ export function home(ctx: Ctx) {
     pendingCounts: one(`SELECT COUNT(*) AS v FROM counts WHERE status = 'submitted'`),
     draftOrders: one(`SELECT COUNT(*) AS v FROM purchase_orders WHERE status = 'draft'`),
     pendingReceipts: one(`SELECT COUNT(*) AS v FROM pending_receipts WHERE status = 'pending'`),
+    openDocuments: can(ctx, 'stock.receive') ? one(`SELECT COUNT(*) AS v FROM documents WHERE status = 'open'`) : 0,
     sharedCodes: countSharedCodes(ctx),
     products: one('SELECT COUNT(*) AS v FROM products WHERE active = 1'),
     mySales: one(`SELECT COUNT(*) AS v FROM sales WHERE user_id = ? AND at >= ?`, ctx.user.id, dayStart(today())),

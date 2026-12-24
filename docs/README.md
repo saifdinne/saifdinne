@@ -70,10 +70,32 @@ On Linux or macOS, or to run from the source: `npm ci`, `npm run build`, then `n
 - **Articles:** several units per article (box, metre, kilo), several barcodes, retail and professional prices, price history, synonyms in any language, CSV import and export. One code means one article and one unit; labels are printed for a chosen unit, with its own code and price.
 - **Comptoir:** scanner or typed search, typing mistakes tolerated, mixed payments, credit within a limit, invoices that keep the names and addresses of their day, quotes, baskets on hold that can be paid once, choice of the shelf when an article is in several places, returns to the original shelves.
 - **Achats:** orders with approval, partial deliveries, deliveries that differ from the order held for approval, average cost including transport, supplier balances, reorder list.
+- **Documents:** photograph a supplier's invoice, delivery note or quote, or a quote of the shop. Rackwell reads it on the main PC, without internet, and proposes a draft beside the photo. See [Photographed documents](#photographed-documents).
 - **Stock:** every change is a movement that cannot be edited, transfers, reported losses with approval, counts that allow sales to continue.
 - **Plan:** racks in 2D and 3D, location codes such as `A01-02-N3`, "where is this article?".
 - **Caisse, clients, rapports:** till opening and closing, account statements, cheques and bills, margin, sleeping stock, requests not served.
 - **Réglages:** users, roles with 22 permissions, limits, activity log.
+
+## Photographed documents
+
+In **Achats**, "Photographier un document" opens the camera of a phone, or the files on a PC. Nothing changes in stock or accounts before someone confirms.
+
+| Paper | What it becomes |
+|---|---|
+| Invoice or delivery note of a supplier | A receipt, with the quantities counted at the door |
+| Invoice for goods already received | Attached to that receipt. Stock and debt do not change |
+| Quote of a supplier | An order to approve. Never stock |
+| Quote of this shop for a customer | A quote in the counter |
+| Anything else | The photo is kept |
+
+- **Reading:** printed French text and figures. Arabic and handwriting are not read. What cannot be read stays empty, and each line shows its piece of the photo.
+- **Checks:** quantity × price, the sum of the lines, VAT and total. A difference is shown, never corrected by itself.
+- **Articles:** the first time, choose the article and its unit. When the document is confirmed, Rackwell remembers the reference and the name used by that supplier. Barcodes are recognised at once.
+- **Who wrote it:** a supplier is recognised by the telephone, tax number or name saved in its record; this shop by the telephone in Réglages.
+- **A good photo:** paper flat, whole page in the frame, no finger on the text, no reflection. A photo taken sideways can be turned and read again. PDF files are not accepted.
+- **Rights:** the photos show purchase prices, so documents need the right to receive goods and to see order prices.
+
+The photos are in the folder `rackwell-documents` beside the database. The copy on a second disk includes them; the hourly copy on the same PC and the downloaded backup contain the drafts and receipts, not the photos.
 
 ## When the main PC does not answer
 
@@ -89,12 +111,14 @@ These are starting values, chosen so that the shop can work. The owner should co
 | How much cash can an employee hand out for one refund or expense? | 100 DT | Réglages, or the permission "Retirer de l'argent pour le propriétaire" |
 | Who takes money out for the owner? | The administrator | Role permissions |
 | Can an employee do returns? | Yes | Role permission "Faire des retours clients" |
+| Can a paper that does not add up be confirmed? | Yes, after a question. If an employee does it, it shows on the home page under "À vérifier" | Not a setting, see [decision 20](decisions.md) |
 | When does a delivery need approval? | More than ordered, or a price more than 5 % away | Réglages |
 | Who sees supplier prices on orders? | Those who prepare or approve orders. Someone who only receives does not | Role permission "Préparer les commandes fournisseurs" |
 | Can an article be sold when the recorded stock is empty? | Yes, and it shows on the home page. Look at "Stock négatif" and "À vérifier" every day | Not a setting, see [decision 4](decisions.md) |
 
 ## Before real use
 
+- Have an accountant confirm how supplier invoices are recorded: the debt follows what was delivered, with the VAT printed on the paper, plus the stamp duty. A shortage or a credit note is not settled by itself.
 - Have an accountant confirm VAT rates, stamp duty, invoice wording and numbering. The 19 % rate is only a starting value and stamp duty starts at zero.
 - Check the rules for customer data with the INPDP or a lawyer.
 - Test the real scanner, receipt printer (72 mm wide) and label printer (50 × 30 mm).
@@ -112,7 +136,7 @@ Reservations, serial numbers and warranties, online access, several shops, Arabi
 | Command | Checks |
 |---|---|
 | `npm test` | Business rules, API, and real stops: the program is killed during sales, backups are restored |
-| `npm run test:e2e` | The built application in a browser, including selling while the server is off. Needs `npm run build`, and once `npx playwright install chromium` |
+| `npm run test:e2e` | The built application in a browser, including selling while the server is off and reading invented papers. Needs `npm run build`, and once `npx playwright install chromium` |
 | `npm run volume` | Speed with 10,000 articles and a year of sales. Add ` -- 1825` for five years |
 | `npm run lint`, `npm run typecheck` | Code |
 

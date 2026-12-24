@@ -6,6 +6,7 @@ import { fetchMe, isOffline, isOwn, loadWaiting, post, sendWaiting, useOnline, u
 import { Admin } from './pages/admin.tsx';
 import { Cash } from './pages/cash.tsx';
 import { Customers, CustomerPage } from './pages/customers.tsx';
+import { DocumentPage } from './pages/documents.tsx';
 import { HomePage } from './pages/home.tsx';
 import { Pos } from './pages/pos.tsx';
 import { ImportPage, ProductPage, Products } from './pages/products.tsx';
@@ -137,6 +138,7 @@ function Shell({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
             <Route path="/articles/import" element={<ImportPage />} />
             <Route path="/articles/:id" element={<ProductPage />} />
             <Route path="/achats" element={<Purchases />} />
+            <Route path="/achats/documents/:id" element={<DocumentPage />} />
             <Route path="/stock" element={<Stock />} />
             <Route path="/plan" element={<Plan />} />
             <Route path="/clients" element={<Customers />} />

@@ -21,10 +21,10 @@ export const isOffline = (e: unknown) => e instanceof ApiError && e.code === 'of
 /** crypto.randomUUID only exists on https and localhost; phones reach the shop PC over plain http. */
 export const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
 
-async function request(method: string, path: string, body?: unknown) {
+async function request(method: string, path: string, body?: unknown, wait = 12_000) {
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, { method, signal: AbortSignal.timeout(12_000), ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+    res = await fetch(`/api${path}`, { method, signal: AbortSignal.timeout(wait), ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
   } catch {
     setOnline(false);
     throw new ApiError('offline', 'Le serveur Rackwell ne répond pas. Vérifiez que le poste principal est allumé.');
@@ -50,8 +50,8 @@ export const useOnline = () => useSyncExternalStore(subscribe, () => online);
 const useVersion = () => useSyncExternalStore(subscribe, () => version);
 
 export const fetchMe = () => request('GET', '/me') as Promise<Me>;
-export async function post<T = Row>(path: string, body: unknown = {}): Promise<T> {
-  const data = await request('POST', path, body);
+export async function post<T = Row>(path: string, body: unknown = {}, wait?: number): Promise<T> {
+  const data = await request('POST', path, body, wait);
   refresh();
   return data;
 }

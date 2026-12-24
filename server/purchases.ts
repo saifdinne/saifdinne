@@ -84,7 +84,9 @@ export function listOrders(ctx: Ctx) {
 
 export interface ReceiveInput {
   id: string; supplierId: number; orderId: number | null; docNumber: string; extraCost: number;
-  lines: { productId: number; unitId: number | null; orderLineId?: number | null; qty: number; /** Null: the price of the order. */ unitCost: number | null; locationId: number }[];
+  /** Stamp duty of the supplier's invoice: owed, but not part of the cost of the goods. */
+  stamp?: number;
+  lines: { productId: number; unitId: number | null; orderLineId?: number | null; qty: number; /** Null: the price of the order. */ unitCost: number | null; locationId: number; /** Rate printed on the document. Without it, the rate of the article. */ vatRate?: number | null }[];
 }
 interface Received { id: number | null; number: string | null; total: number | null; pending: boolean; reasons: string[] }
 
@@ -155,7 +157,7 @@ function record(ctx: Ctx, input: ReceiveInput, doc: string | null, lines: Return
   const { db } = ctx;
   const goods = lines.reduce((a, l) => a + l.ht, 0);
   const vat = (id: number) => db.get('SELECT vat_rate FROM products WHERE id = ?', id)!.vat_rate as number;
-  const total = lines.reduce((a, l) => a + withVat(l.ht, vat(l.productId)), 0) + input.extraCost;
+  const total = lines.reduce((a, l) => a + withVat(l.ht, l.vatRate ?? vat(l.productId)), 0) + input.extraCost + (input.stamp ?? 0);
   const number = nextNumber(db, 'BR');
   const id = db.insert('INSERT INTO receipts (number, supplier_id, order_id, doc_number, at, extra_cost, total, user_id) VALUES (?,?,?,?,?,?,?,?)',
     number, input.supplierId, input.orderId, doc, now(), input.extraCost, total, userId);
