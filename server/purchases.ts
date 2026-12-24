@@ -187,18 +187,25 @@ function record(ctx: Ctx, input: ReceiveInput, doc: string | null, lines: Return
 export function pendingReceipts(ctx: Ctx) {
   need(ctx, 'stock.receive');
   const prices = seesOrderPrices(ctx);
-  return ctx.db.all(`SELECT r.id, r.at, r.doc_number, r.input, r.reasons, s.name AS supplier, u.name AS user, o.number AS "order" FROM pending_receipts r
-    JOIN suppliers s ON s.id = r.supplier_id JOIN users u ON u.id = r.user_id LEFT JOIN purchase_orders o ON o.id = r.order_id WHERE r.status = 'pending' ORDER BY r.id`).map(({ input, reasons, ...r }) => ({
-    ...r, id: r.id as number, reasons: prices ? JSON.parse(reasons) as string[] : [],
-    lines: (JSON.parse(input) as ReceiveInput).lines.map(l => {
-      const ol = l.orderLineId ? ctx.db.get('SELECT * FROM purchase_order_lines WHERE id = ?', l.orderLineId) : null;
-      const { product, name } = unitOf(ctx, l.productId, l.unitId);
-      return {
-        product: product.name as string, unit: (ol?.unit_name ?? name) as string, qty: l.qty, ordered: (ol?.qty ?? null) as number | null, received: (ol?.received ?? null) as number | null,
-        location: ctx.db.get('SELECT code FROM locations WHERE id = ?', l.locationId)!.code as string, ...(prices ? { unitCost: l.unitCost ?? ol?.unit_cost ?? null, orderCost: ol?.unit_cost ?? null } : {}),
-      };
-    }),
-  }));
+  return ctx.db.all(`SELECT r.id, r.at, r.doc_number, r.input, r.reasons, s.name AS supplier, u.name AS user, o.number AS "order",
+    (SELECT id FROM documents WHERE status='done' AND result ->> '$.pendingId' = r.id) AS paper
+    FROM pending_receipts r JOIN suppliers s ON s.id = r.supplier_id JOIN users u ON u.id = r.user_id LEFT JOIN purchase_orders o ON o.id = r.order_id WHERE r.status = 'pending' ORDER BY r.id`).map(({ input, reasons, paper, ...r }) => {
+    const draft = JSON.parse(input) as ReceiveInput;
+    const total = prices && paper && draft.lines.every(l => l.reviewed)
+      ? draft.lines.reduce((a, l) => a + l.reviewed!.gross, draft.extraCost + (draft.stamp ?? 0)) : null;
+    return {
+      ...r, id: r.id as number, reasons: prices ? JSON.parse(reasons) as string[] : [],
+      documentId: prices ? paper : null, total,
+      lines: draft.lines.map(l => {
+        const ol = l.orderLineId ? ctx.db.get('SELECT * FROM purchase_order_lines WHERE id = ?', l.orderLineId) : null;
+        const { product, name } = unitOf(ctx, l.productId, l.unitId);
+        return {
+          product: product.name as string, unit: (ol?.unit_name ?? name) as string, qty: l.qty, ordered: (ol?.qty ?? null) as number | null, received: (ol?.received ?? null) as number | null,
+          location: ctx.db.get('SELECT code FROM locations WHERE id = ?', l.locationId)!.code as string, ...(prices ? { unitCost: l.unitCost ?? ol?.unit_cost ?? null, orderCost: ol?.unit_cost ?? null } : {}),
+        };
+      }),
+    };
+  });
 }
 export function decideReceipt(ctx: Ctx, id: number, approve: boolean) {
   need(ctx, 'purchases.approve');

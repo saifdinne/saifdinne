@@ -4,7 +4,7 @@ import { setImmediate } from 'node:timers/promises';
 import { listProducts, saveProduct } from '../server/catalog.ts';
 import { Documents, type DocumentRow } from '../server/documents.ts';
 import { type Reading } from '../server/reading.ts';
-import { saveSupplier, saveOrder, setOrderStatus, decideReceipt } from '../server/purchases.ts';
+import { saveSupplier, saveOrder, setOrderStatus, decideReceipt, pendingReceipts } from '../server/purchases.ts';
 import { checkTotals, type Draft, type Action } from '../shared/documents.ts';
 import { uid, world } from './helpers.ts';
 import { folder } from './server.ts';
@@ -181,6 +181,9 @@ test('unordered invoice waits for approval and only then teaches the supplier co
   const { pendingId } = s.post(id, 'receive', s.employee);
   assert.ok(pendingId);
   assert.equal(s.qty(s.productId), 0);
+  const [approval] = pendingReceipts(s.admin);
+  assert.equal(approval?.documentId, id);
+  assert.equal(approval?.total, 11900);
   assert.equal(s.get(await s.newPaper('F11')).draft.lines[0]!.productId, null);
   const copy = await s.newPaper('f- 10');
   s.edit(copy);
