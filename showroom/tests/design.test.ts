@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import examples from '../src/examples.json' with { type: 'json' }
-import { fromHash, quantity, roomName, SECTIONS, toHash, type Design } from '../src/design.ts'
+import { fromHash, quantity, partsOf, roomName, SECTIONS, toHash, type Design } from '../src/design.ts'
 import { checkShop, checkTile } from '../src/tiles.ts'
 
 test('a design survives the trip through a link', () => {
@@ -17,6 +17,7 @@ test('the kitchen has its five models, and every model has its files and known t
   for (const m of models) {
     for (const f of ['.json', '-base.webp', '-refl.webp', '-mask.webp', '-mini.webp', ...(m.meubles ? ['-parts.webp'] : [])]) assert.ok(existsSync(`public/rooms/${m.id}${f}`), m.id + f)
     for (const r of m.start) assert.ok(r === null || refs.has(r), m.id)
+    assert.deepEqual(partsOf(m.id), JSON.parse(readFileSync(`public/rooms/${m.id}.json`, 'utf8')).parts ?? [], m.id)
     assert.equal(fromHash(`#p=${m.id}`).room, m.id)
   }
   assert.equal(roomName('cuisine-bleue'), 'Cuisine, modèle Bleue'); assert.equal(roomName('patio'), 'Jardin')

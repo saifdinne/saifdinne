@@ -18,16 +18,16 @@ export const WORKTOPS = [
 ]
 
 /** A model of a room. `start` holds the example tiles it opens with: walls, second surface, floor. */
-export interface Model { id: string; name: string; start: [string | null, string | null, string | null]; meubles?: Fittings }
+export interface Model { id: string; name: string; start: [string | null, string | null, string | null]; meubles?: Fittings; noUppers?: true }
 export const SECTIONS: { id: string; name: string; models: Model[] }[] = [
   { id: 'salle-de-bain', name: 'Salle de bain', models: [
     { id: 'salle-de-bain', name: 'Médina', start: ['EX-01', 'EX-07', 'EX-11'] } ] },
   { id: 'cuisine', name: 'Cuisine', models: [
     { id: 'cuisine-en-l', name: 'En L', start: [null, 'EX-07', 'EX-14'], meubles: { bas: 0, haut: 0, plan: 0 } },
-    { id: 'cuisine-jardin', name: 'Sur jardin', start: [null, 'EX-05', 'EX-11'], meubles: { bas: 1, haut: 1, plan: 1 } },
+    { id: 'cuisine-jardin', name: 'Sur jardin', start: [null, 'EX-05', 'EX-11'], meubles: { bas: 1, haut: 1, plan: 1 }, noUppers: true },
     { id: 'cuisine-en-u', name: 'En U', start: [null, 'EX-07', 'EX-12'], meubles: { bas: 2, haut: 2, plan: 0 } },
     { id: 'cuisine-bleue', name: 'Bleue', start: [null, 'EX-03', 'EX-11'], meubles: { bas: 3, haut: 3, plan: 0 } },
-    { id: 'cuisine-banquette', name: 'Banquette', start: [null, 'EX-08', 'EX-14'], meubles: { bas: 4, haut: 4, plan: 1 } } ] },
+    { id: 'cuisine-banquette', name: 'Banquette', start: [null, 'EX-08', 'EX-14'], meubles: { bas: 4, haut: 4, plan: 1 }, noUppers: true } ] },
   { id: 'salon', name: 'Salon', models: [
     { id: 'salon', name: 'Médina', start: ['EX-02', 'EX-02', 'EX-10'] } ] },
   { id: 'jardin', name: 'Jardin', models: [
@@ -37,6 +37,8 @@ export const SECTIONS: { id: string; name: string; models: Model[] }[] = [
 ]
 export const sectionOf = (room: string) => SECTIONS.find(s => s.models.some(m => m.id === room)) ?? SECTIONS[0]!
 export const modelOf = (room: string) => sectionOf(room).models.find(m => m.id === room) ?? SECTIONS[0]!.models[0]!
+/** The fittings of a model that take a colour, known before its pictures are loaded. */
+export const partsOf = (room: string): (keyof Fittings)[] => { const m = modelOf(room); return !m.meubles ? [] : m.noUppers ? ['bas', 'plan'] : ['bas', 'haut', 'plan'] }
 export const roomName = (room: string) => { const s = sectionOf(room); return s.models.length > 1 ? `${s.name}, modèle ${modelOf(room).name}` : s.name }
 export const JOINTS = [
   { name: 'Blanc', color: '#e9e5dc' }, { name: 'Beige', color: '#c9b899' }, { name: 'Gris', color: '#94928d' }, { name: 'Anthracite', color: '#45464a' },

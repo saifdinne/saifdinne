@@ -1,7 +1,7 @@
 // What the customer sees after scanning the sign.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { Catalog } from './catalog.ts'
-import { defaultChoice, fromHash, FRONTS, JOINTS, jointMm, LAYINGS, metres, modelOf, money, PAINTS, quantity, roomName, SECTIONS, sectionOf, size, toHash, WORKTOPS, type Choice, type Design, type Fittings } from './design.ts'
+import { defaultChoice, fromHash, FRONTS, JOINTS, jointMm, LAYINGS, metres, modelOf, money, PAINTS, partsOf, quantity, roomName, SECTIONS, sectionOf, size, toHash, WORKTOPS, type Choice, type Design, type Fittings } from './design.ts'
 import type { Tile } from './tiles.ts'
 import { Icon, Pills, Sheet } from './ui.tsx'
 import { Viewer, ZONES, type Covering, type Part, type PartColors, type Room, type Zone } from './viewer.ts'
@@ -38,7 +38,7 @@ export function Customer({ catalog }: { catalog: Catalog }) {
   const [part, setPart] = useState<Part | null>(null)          // the kitchen fitting being coloured, instead of a tiled surface
   const [room, setRoom] = useState<Room | null>(null), [busy, setBusy] = useState(true), [sheet, setSheet] = useState<'' | 'tune' | 'send'>(''), [hint, setHint] = useState(true), [broken, setBroken] = useState('')
   const canvas = useRef<HTMLCanvasElement>(null), viewer = useRef<Viewer | null>(null), kept = useRef(new Map<string, Design>()), last = useRef(new Map<string, string>()), chosen = useRef(false), strip = useRef<HTMLDivElement>(null), tabs = useRef<HTMLElement>(null), models = useRef<HTMLElement>(null)
-  const section = sectionOf(design.room), fittings = design.meubles ?? modelOf(design.room).meubles, parts = room?.id === design.room ? room.parts : undefined
+  const section = sectionOf(design.room), fittings = design.meubles ?? modelOf(design.room).meubles, parts = partsOf(design.room)
   const tile = (c: Choice | null) => c ? tiles.find(t => t.ref === c.ref) : undefined
 
   useEffect(() => {
@@ -50,7 +50,7 @@ export function Customer({ catalog }: { catalog: Catalog }) {
   }, [])
   const load = () => {
     let live = true; setBusy(true); setBroken('')
-    roomData(design.room).then(async r => { await viewer.current?.setRoom(r, 'rooms'); if (live) { setRoom(r); setBusy(false); setPart(p => p && r.parts?.includes(p) ? p : null) } })
+    roomData(design.room).then(async r => { await viewer.current?.setRoom(r, 'rooms'); if (live) { setRoom(r); setBusy(false) } })
       .catch(() => { if (live) { setBusy(false); setBroken('La pièce ne s’est pas chargée. Vérifiez la connexion.') } })
     return () => { live = false }
   }
@@ -73,7 +73,7 @@ export function Customer({ catalog }: { catalog: Catalog }) {
     const { sol, mur, mur2, height, paint, meubles } = design, own = { sol, mur, mur2 }, same = sectionOf(id) === section
     if (!same) chosen.current = false
     const next = same && chosen.current ? { room: id, ...own, height, paint, meubles } : kept.current.get(id) ?? { room: id, ...start(tiles, id), ...(catalog.examples || !(sol || mur || mur2) ? {} : own) }
-    setDesign(next); if (!next[zone]) setZone((['mur2', 'mur', 'sol'] as Zone[]).find(z => next[z]) ?? zone)
+    setPart(p => p && partsOf(id).includes(p) ? p : null); setDesign(next); if (!next[zone]) setZone((['mur2', 'mur', 'sol'] as Zone[]).find(z => next[z]) ?? zone)
   }
 
   return <main class="app">
@@ -87,18 +87,18 @@ export function Customer({ catalog }: { catalog: Catalog }) {
       </div>
       {busy && <p class="note" role="status">Chargement de la pièce…</p>}
       {broken && <p class="note bad" role="alert">{broken} <button onClick={load}>Réessayer</button></p>}
-      {!busy && !broken && hint && <p class="note">Glissez pour tourner. {parts ? "Touchez un mur, le sol ou un meuble." : "Touchez un mur ou le sol."}</p>}
+      {!busy && !broken && hint && <p class="note">Glissez pour tourner. {parts.length ? "Touchez un mur, le sol ou un meuble." : "Touchez un mur ou le sol."}</p>}
     </div>
     <section class="panel" aria-label="Carreaux">
       <div class="zones" role="group" aria-label="Que changer">{(['mur', 'mur2', 'sol'] as Zone[]).map(z => <button key={z} aria-pressed={!part && z === zone} onClick={() => { setPart(null); setZone(z) }}>{names[z]}</button>)}
-        {parts && <button aria-pressed={!!part} onClick={() => setPart(part ?? parts[0]!)}>Meubles</button>}</div>
+        {parts.length > 0 && <button aria-pressed={!!part} onClick={() => setPart(part ?? parts[0]!)}>Meubles</button>}</div>
       <div class="bar">
         <p class="current" aria-live="polite">{part && fittings ? <><b>{(part === 'plan' ? WORKTOPS : FRONTS)[fittings[part]]!.name}</b> <span>{PARTS[part]}</span></>
           : current ? <><b>{current.name}</b> <span>{current.ref} · {size(current)}{current.price !== null && ` · ${money(current.price)}/m²`}</span></> : <><b>Sans carreaux</b> <span>{zone === 'sol' ? 'sol nu' : 'mur peint'}</span></>}</p>
         <button class="round" aria-label="Pose, joints et couleur" onClick={() => setSheet('tune')}><Icon name="tune" /></button>
         <button class="primary" onClick={() => setSheet('send')}><Icon name="send" />Envoyer</button>
       </div>
-      {part && parts && fittings ? <div class="fittings">
+      {part && fittings ? <div class="fittings">
         <div class="tabs" role="group" aria-label="Élément">{parts.map(p => <button key={p} aria-pressed={p === part} onClick={() => setPart(p)}>{PARTS[p]}</button>)}</div>
         <div class="strip" key={part}>{(part === 'plan' ? WORKTOPS : FRONTS).map((o, i) => <button key={o.name} class="tile swatch" aria-pressed={fittings[part] === i} onClick={() => { chosen.current = true; setDesign(d => ({ ...d, meubles: { ...fittings, [part]: i } })) }}>
           {'image' in o ? <img class="thumb" src={o.image} alt="" /> : <i class="thumb" style={{ background: o.color }} />}<span>{o.name}</span></button>)}</div>
@@ -115,7 +115,7 @@ export function Customer({ catalog }: { catalog: Catalog }) {
       {zone === 'mur' && room && <Pills label="Hauteur des carreaux" value={design.height} options={room.heights.map((h, id) => ({ id, name: id === 2 ? 'Tout le mur' : `${h.toFixed(2).replace('.', ',')} m` }))} onChange={height => { chosen.current = true; setDesign(d => ({ ...d, height })) }} />}
       <Pills label="Peinture" value={design.paint} options={PAINTS.map((p, id) => ({ id, ...p }))} onChange={paint => { chosen.current = true; setDesign(d => ({ ...d, paint })) }} />
     </Sheet>}
-    {sheet === 'send' && <Send design={design} tiles={tiles} names={names} whatsapp={shop.whatsapp} parts={parts ?? []} viewer={viewer.current} onClose={() => setSheet('')} />}
+    {sheet === 'send' && <Send design={design} tiles={tiles} names={names} whatsapp={shop.whatsapp} parts={parts} viewer={viewer.current} onClose={() => setSheet('')} />}
   </main>
 }
 
