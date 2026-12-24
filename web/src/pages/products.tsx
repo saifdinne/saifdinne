@@ -76,7 +76,7 @@ export function ProductPage() {
   });
   return <Page title={isNew ? 'Nouvel article' : p!.name} actions={!isNew && <><Link className="button" to={`/plan?article=${p!.id}`}>Voir sur le plan</Link><button onClick={() => setTags(true)}>Imprimer des étiquettes</button></>}>
     {!isNew && <div className="stats"><div><span>Stock total</span><b className={p!.qty < 0 ? 'bad' : ''}>{qu(p!.qty, p!.baseUnit)}</b></div><div><span>Emplacements</span>{p!.stock.length ? p!.stock.map(s => <div key={s.locationId}><Loc code={s.code} /> {qt(s.qty)}</div>) : <b>Aucun</b>}</div>
-      {p!.avgCost !== undefined && <><div><span>Coût moyen HT</span><b>{p!.avgCost ? dt(Math.round(p!.avgCost / 1000)) : 'Inconnu'}</b>{can('admin') && <button className="link" onClick={() => setFix(true)}>Corriger</button>}</div><div><span>Marge HT par {p!.baseUnit}</span><b>{margin != null ? `${dt(Math.round(margin))}` : 'Inconnue'}</b></div></>}</div>}
+      {p!.avgCost !== undefined && <><div><span>Coût moyen HT</span><b>{p!.avgCost ? dt(Math.round(p!.avgCost / 1000)) : 'Inconnu'}</b>{can('admin') && <> <button className="link" onClick={() => setFix(true)}>Corriger</button></>}</div><div><span>Marge HT par {p!.baseUnit}</span><b>{margin != null ? `${dt(Math.round(margin))}` : 'Inconnue'}</b></div></>}</div>}
     <form onSubmit={e => { e.preventDefault(); save(); }}><fieldset disabled={!write} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <div className="cols">
         <section className="sheet"><header><h2>Fiche</h2></header><div className="body grid">
