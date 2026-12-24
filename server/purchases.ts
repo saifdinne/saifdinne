@@ -115,17 +115,23 @@ function checkReceipt(ctx: Ctx, input: ReceiveInput, statuses: string[], pending
       fail('Le conditionnement a changé. Refusez puis recomptez la livraison.', 'changed', 409);
     place(ctx, l.locationId);
     const unitCost: number = l.unitCost ?? ol?.unit_cost ?? fail("Votre rôle ne voit pas les prix d'achat : réceptionnez à partir d'une commande.", 'forbidden', 403);
-    return { ...l, name: product.name as string, ol, u, unitCost, base: toBase(l.qty, u.factor), ht: l.reviewed?.net ?? Math.round((l.qty * unitCost) / 1000) };
+    return { ...l, name: product.name as string, vat: product.vat_rate as number, ol, u, unitCost, base: toBase(l.qty, u.factor), ht: l.reviewed?.net ?? Math.round((l.qty * unitCost) / 1000) };
   });
   if (lines.some(l => l.base <= 0)) fail('Les quantités doivent être supérieures à zéro.');
   return { doc, lines };
 }
 
-/** How a delivery differs from what was approved. Quantities are added up first: the same line can come twice in one form. */
+/**
+ * What nobody approved in a delivery: its order, its charges, its quantities and prices. All of it becomes debt.
+ * Quantities are added up first: the same line can come twice in one form.
+ */
 function differences(ctx: Ctx, input: ReceiveInput, lines: ReturnType<typeof checkReceipt>['lines']) {
-  if (!input.orderId) return [];
-  const { costTolerance } = settings(ctx.db);
+  const { costTolerance, stampDuty } = settings(ctx.db);
   const out: string[] = [];
+  if (input.extraCost) out.push(`Transport ou frais de ${formatMoney(input.extraCost)}.`);
+  if ((input.stamp ?? 0) > Math.max(stampDuty, 1000)) out.push(`Timbre de ${formatMoney(input.stamp!)}.`);
+  for (const l of lines) if ((l.vatRate ?? 0) > l.vat) out.push(`${l.name} : TVA de ${l.vatRate} % au lieu de ${l.vat} %.`);
+  if (!input.orderId) return ['Livraison sans commande approuvée.', ...out];
   for (const [id, group] of Map.groupBy(lines, l => l.ol?.id as number | undefined)) {
     const { ol, name, u } = group[0]!;
     if (!id || !ol) { for (const l of group) out.push(`${l.name} : absent de la commande.`); continue; }
@@ -139,7 +145,7 @@ function differences(ctx: Ctx, input: ReceiveInput, lines: ReturnType<typeof che
 
 /**
  * Unit costs are entered before VAT, as on a supplier invoice. The debt recorded includes VAT.
- * A delivery that differs from its order waits for approval, unless the person receiving may approve.
+ * A delivery without an order, with charges, or different from its order waits for approval, unless the person receiving may approve.
  */
 export function receive(ctx: Ctx, input: ReceiveInput): Received {
   need(ctx, 'stock.receive');
@@ -162,8 +168,7 @@ export function receive(ctx: Ctx, input: ReceiveInput): Received {
 function record(ctx: Ctx, input: ReceiveInput, doc: string | null, lines: ReturnType<typeof checkReceipt>['lines'], userId: number, reasons: string[]) {
   const { db } = ctx;
   const goods = lines.reduce((a, l) => a + l.ht, 0);
-  const vat = (id: number) => db.get('SELECT vat_rate FROM products WHERE id = ?', id)!.vat_rate as number;
-  const total = lines.reduce((a, l) => a + (l.reviewed?.gross ?? withVat(l.ht, l.vatRate ?? vat(l.productId))), 0) + input.extraCost + (input.stamp ?? 0) + (input.apart ?? 0);
+  const total = lines.reduce((a, l) => a + (l.reviewed?.gross ?? withVat(l.ht, l.vatRate ?? l.vat)), 0) + input.extraCost + (input.stamp ?? 0) + (input.apart ?? 0);
   const number = nextNumber(db, 'BR');
   const id = db.insert('INSERT INTO receipts (number, supplier_id, order_id, doc_number, at, extra_cost, total, user_id) VALUES (?,?,?,?,?,?,?,?)',
     number, input.supplierId, input.orderId, doc, now(), input.extraCost, total, userId);
@@ -183,7 +188,7 @@ function record(ctx: Ctx, input: ReceiveInput, doc: string | null, lines: Return
     db.run('UPDATE purchase_orders SET status = ? WHERE id = ?', open ? 'partial' : 'received', input.orderId);
   }
   ledger(ctx, { supplierId: input.supplierId, type: 'purchase', amount: total, ref: number, note: doc ?? '' });
-  audit(ctx, 'receive', 'receipt', id, { number, total, ...(reasons.length ? { flags: reasons } : {}) }, !input.orderId && !can(ctx, 'purchases.approve'));
+  audit(ctx, 'receive', 'receipt', id, { number, total, ...(reasons.length ? { flags: reasons } : {}) });
   return { id, number, total };
 }
 

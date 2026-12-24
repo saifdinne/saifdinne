@@ -387,7 +387,7 @@ test('an employee receives too much, the administrator approves; then a return s
   assert.equal((await server.get('/products'))[0].qty, 0);
 
   await page.goto(`http://localhost:${port}/`);
-  await page.getByText('Réceptions différentes de la commande').click();
+  await page.getByText('Réceptions à valider').click();
   await page.getByText(/12\spièces pour 10\spièces/).waitFor();
   await page.getByRole('button', { name: 'Valider la réception' }).click();
   await page.getByText('Reçue', { exact: true }).waitFor();

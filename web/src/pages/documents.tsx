@@ -202,7 +202,7 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
   const calculated = invoice && d.lines.length && d.lines.every(l => !l.skip && l.vat != null && !lineProblem(l))
     ? receiptAmounts(d, defaultRate, true) : null;
   const adjustments = d.lines.some(l => l.skip || l.qty !== l.delivered);
-  const review = invoice && !can('purchases.approve') && (!d.orderId || adjustments || check.differences.length > 0);
+  const review = buying && !can('purchases.approve') && (!d.orderId || !!d.charges?.amount || (invoice && (adjustments || check.differences.length > 0)));
   const explained = !check.differences.length || (d.reason ?? '').trim().length >= 3;
   const nextProblem = () => {
     const next = d.lines.findIndex((l, i) => i > (focus ?? -1) && needs(l));

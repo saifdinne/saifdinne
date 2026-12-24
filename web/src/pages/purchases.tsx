@@ -51,7 +51,7 @@ function OrderView({ order: o, onClose, onReceive }: { order: Row; onClose: () =
   </Modal>;
 }
 
-/** Deliveries that differ from their order. They change nothing until someone decides. */
+/** Deliveries that nobody approved: without an order, with charges, or different from the order. They change nothing until someone decides. */
 function PendingReceipts() {
   const { can, toast } = useSession();
   const { data } = useApi<Row[]>('/receipts/pending');
@@ -80,12 +80,13 @@ function Goods({ kind, order, supplierId: first, lines: initial, products, suppl
   const total = lines.reduce((a, l) => a + lineTotal(l.qty ?? 0, l.cost ?? 0), 0);
   const filled = lines.filter(l => l.qty);
   const differs = filled.filter(l => l.left != null && (l.qty! > l.left || (l.orderCost != null && Math.abs((l.cost ?? 0) - l.orderCost) * 100 > settings.costTolerance * l.orderCost)));
+  const waits = receiving && filled.length > 0 && !can('purchases.approve') && (!order || !!extra);
   const missing = receiving && filled.some(l => !l.locationId);
   return <FormModal size="large" title={receiving ? (order ? `Réception de ${order.number}` : 'Réception sans commande') : 'Nouvelle commande'} action={receiving ? 'Enregistrer la réception' : 'Enregistrer la commande'} onClose={onClose} disabled={!supplierId || !filled.length || missing}
     onSubmit={async () => {
       if (receiving) {
         const r = await post<{ number: string; pending: boolean }>('/receipts', { id: opId, supplierId, orderId: order?.id ?? null, docNumber: doc, extraCost: extra ?? 0, lines: filled.map(l => ({ productId: l.productId, unitId: l.unitId, orderLineId: l.orderLineId, qty: l.qty, unitCost: prices ? l.cost ?? 0 : null, locationId: l.locationId })) });
-        toast(r.pending ? "Réception envoyée à l'administrateur : elle diffère de la commande." : `Réception ${r.number} enregistrée`);
+        toast(r.pending ? "Réception envoyée à l'administrateur pour accord." : `Réception ${r.number} enregistrée`);
       } else {
         const r = await post<{ number: string }>('/orders', { id: opId, supplierId, note: doc, lines: filled.map(l => ({ productId: l.productId, unitId: l.unitId, qty: l.qty, unitCost: l.cost ?? 0 })) });
         toast(`Commande ${r.number} créée`);
@@ -107,6 +108,7 @@ function Goods({ kind, order, supplierId: first, lines: initial, products, suppl
     {receiving && prices && <Field label="Transport payé au fournisseur" hint="Réparti sur le coût des articles"><Num money value={extra} onChange={setExtra} /></Field>}
     {prices && <div className="due wide"><span>Total HT</span><b>{dt(total)}</b></div>}
     {receiving && differs.length > 0 && <div className="notice warn wide" style={{ margin: 0 }}>{differs.map(l => l.name).join(', ')} : quantité ou prix différent de la commande. {can('purchases.approve') ? 'En enregistrant, vous acceptez cette différence.' : "La réception attendra l'accord de l'administrateur."}</div>}
+    {waits && !differs.length && <div className="notice warn wide" style={{ margin: 0 }}>{order ? 'Des frais de transport sont ajoutés.' : 'Cette livraison n\'a pas de commande.'} La réception attendra l'accord de l'administrateur.</div>}
     {missing && <div className="wide sub warn">Choisissez où ranger chaque article.</div>}
   </FormModal>;
 }
