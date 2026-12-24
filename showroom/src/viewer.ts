@@ -147,12 +147,14 @@ void main(){
   o = vec4(mix(col * 12.92, 1.055 * pow(max(col, 0.), vec3(1. / 2.4)) - .055, step(.0031308, col)), 1.);
 }`
 
-export function loadImage(src: string): Promise<HTMLImageElement> {
-  return new Promise((ok, no) => {
-    const im = new Image()
-    im.onload = () => ok(im); im.onerror = () => no(new Error(`Image introuvable : ${src.slice(0, 80)}`))
-    im.src = src
-  })
+/** Loads a picture that WebGL may read. Going through a blob keeps this true when the page runs in a sandboxed frame. */
+export async function loadImage(src: string): Promise<HTMLImageElement> {
+  const im = new Image()
+  if (src.startsWith('blob:')) { im.src = src; await im.decode(); return im }
+  const r = await fetch(src); if (!r.ok) throw new Error(`Image introuvable : ${src.slice(0, 80)}`)
+  im.src = URL.createObjectURL(await r.blob())
+  try { await im.decode() } finally { URL.revokeObjectURL(im.src) }
+  return im
 }
 
 const linear = (hex: string): number[] => [1, 3, 5].map(i => {
