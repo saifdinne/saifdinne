@@ -1,9 +1,9 @@
 import { Camera, Plus, RotateCw, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom';
 import type { DocumentDetail, DocumentRow } from '../../../server/documents.ts';
-import { actionsFor, checkTotals, costOf, emptyLine, lineProblem, resembling, type Action, type Box, type DocKind, type DocLine, type Draft, type Totals } from '../../../shared/documents.ts';
-import { lineTotal, withVat } from '../../../shared/units.ts';
+import { actionsFor, checkTotals, costOf, emptyLine, lineProblem, receiptAmounts, resembling, type Action, type Box, type DocKind, type DocLine, type Draft, type Totals } from '../../../shared/documents.ts';
+import { normalize, toBase } from '../../../shared/units.ts';
 import { post, uid, useApi, useCustomers, useProducts, type Product, type Row } from '../api.ts';
 import { preparePhoto } from '../photo.ts';
 import { Badge, date, dt, Empty, Field, FormModal, Loading, LocationPicker, Num, Page, ProductPicker, qt, qu, useAction, useSession } from '../ui.tsx';
@@ -31,11 +31,23 @@ export function PhotoButton({ documentId, label = 'Photographier un document' }:
 
 export function DocumentList() {
   const { data, error } = useApi<DocumentRow[]>('/documents');
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');
   if (!data) return <Loading error={error} />;
+  const matches = data.filter(d => (filter === 'all' || (d.approval ?? d.status) === filter)
+    && normalize([d.supplier, d.number, d.receiptNumber, d.result?.number, d.kind && KINDS[d.kind]].join(' ')).includes(normalize(query.trim())));
   return <><p className="sub" style={{ marginBottom: 12 }}>Photographiez une facture, un bon de livraison ou un devis. Rackwell le lit, vous vérifiez, et rien ne change avant votre validation.</p>
-    <div className="sheet scroll">{data.length ? <table><thead><tr><th>Document</th><th>De</th><th>État</th><th className="r">Total TTC</th></tr></thead><tbody>{data.map(d => <tr key={d.id}>
+    <div className="actions invoice-search">
+      <input type="search" aria-label="Rechercher un document" placeholder="Fournisseur, facture, réception…" value={query} onChange={e => setQuery(e.target.value)} />
+      <select aria-label="État du document" value={filter} onChange={e => setFilter(e.target.value)}>
+        <option value="all">Tous les états</option><option value="open">À vérifier</option>
+        <option value="pending">En attente</option><option value="rejected">Refusée</option>
+      </select>
+      <span className="sub">{matches.length} sur {data.length} documents récents</span>
+    </div>
+    <div className="sheet scroll">{matches.length ? <table><thead><tr><th>Document</th><th>De</th><th>État</th><th className="r">Total TTC</th></tr></thead><tbody>{matches.map(d => <tr key={d.id}>
       <td><Link to={`/achats/documents/${d.id}`}>{d.kind ? KINDS[d.kind] : 'Document'} {d.number || `du ${date(d.at)}`}</Link><span className="sub">{date(d.at)}, {d.user}</span></td><td>{d.own ? 'Notre magasin' : d.supplier}</td>
-      <td>{d.reading ? <Badge>Lecture en cours</Badge> : d.status === 'open' ? <Badge tone="warn">À vérifier</Badge> : <Badge tone="good">{DONE[d.result!.action]}{d.result!.number && ` : ${d.result!.number}`}</Badge>}</td><td className="r">{d.ttc != null && dt(d.ttc)}</td></tr>)}</tbody></table> : <Empty title="Aucun document">Posez la feuille à plat, cadrez-la en entier et évitez les reflets.</Empty>}</div></>;
+      <td>{d.reading ? <Badge>Lecture en cours</Badge> : d.status === 'open' ? <Badge tone="warn">À vérifier</Badge> : d.approval === 'pending' ? <Badge tone="warn">En attente</Badge> : d.approval === 'rejected' ? <Badge tone="bad">Refusée</Badge> : <Badge tone="good">{DONE[d.result!.action]}{(d.receiptNumber || d.result!.number) && ` · ${d.receiptNumber || d.result!.number}`}</Badge>}</td><td className="r">{d.ttc != null && dt(d.ttc)}</td></tr>)}</tbody></table> : <Empty title="Aucun document">Posez la feuille à plat, cadrez-la en entier et évitez les reflets.</Empty>}</div></>;
 }
 
 /** The part of the photo a line was read from, so that every figure can be compared with the paper. */
@@ -65,6 +77,10 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
   const { data: customers } = useCustomers();
   const [d, setD] = useState(data.draft);
   const [dirty, setDirty] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const discard = useRef(false);
+  const leaving = useRef(false);
+  const blocker = useBlocker(() => dirty && !discard.current);
   const [focus, setFocus] = useState<number | null>(null);
   const [only, setOnly] = useState(false);
   const [modal, setModal] = useState<'supplier' | { product: number } | null>(null);
@@ -75,21 +91,46 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
   useEffect(() => { if (data.version > version.current && !dirty && !saving.current) { version.current = data.version; setD(data.draft); } }, [data, dirty]);
 
   const save = async (next: Draft): Promise<void> => {
-    await saving.current?.catch(() => {});
+    while (saving.current) await saving.current;
+    if (next !== latest.current) return;
     const job = (async () => {
       const r = await post<DocumentDetail>(`/documents/${data.id}`, { version: version.current, draft: next });
       version.current = r.version;
       // Something typed during the request stays, and is saved next.
-      if (latest.current === next) { setD(r.draft); setDirty(false); }
+      if (latest.current === next) { latest.current = r.draft; setD(r.draft); setDirty(false); setSaveError(''); }
     })();
     saving.current = job;
-    try { await job; } catch (e) { if ((e as { code?: string }).code === 'changed') { setDirty(false); version.current = 0; reload(); } throw e; } finally { if (saving.current === job) saving.current = null; }
+    try { await job; }
+    catch (e) { setSaveError((e as Error).message); throw e; }
+    finally { if (saving.current === job) saving.current = null; }
   };
-  const edit = (x: Partial<Draft>) => { setD(o => ({ ...o, ...x })); setDirty(true); };
+  const edit = (x: Partial<Draft>) => { setD(o => ({ ...o, ...x })); setDirty(true); setSaveError(''); };
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  useEffect(() => {
+    if (blocker.state !== 'blocked' || leaving.current) return;
+    leaving.current = true;
+    run(async () => {
+      try {
+        if (dirty) await save(latest.current);
+        blocker.proceed();
+      } catch (e) { blocker.reset(); throw e; }
+      finally { leaving.current = false; }
+    });
+    if (busy) { leaving.current = false; blocker.reset(); }
+  }, [blocker, busy, dirty]);
   /** For choices the server answers to, such as the supplier whose codes it knows. */
   const choose = (x: Partial<Draft>) => { const next = { ...latest.current, ...x }; latest.current = next; setD(next); setDirty(true); run(() => save(next)); };
-  const line = (i: number, x: Partial<DocLine>) => edit({ lines: d.lines.map((l, j) => (j === i ? { ...l, ...x } : l)) });
-  useEffect(() => { if (!dirty || busy) return; const t = setTimeout(() => { save(latest.current).catch(e => toast((e as Error).message, true)); }, 900); return () => clearTimeout(t); }, [d, dirty, busy]);
+  const line = (i: number, x: Partial<DocLine>) => {
+    if ('unitId' in x || 'productId' in x) x = { ...x, delivered: null, countedFactor: null };
+    if ('delivered' in x) x.countedFactor = x.delivered == null ? null : pack(d.lines[i]!);
+    edit({ lines: d.lines.map((l, j) => (j === i ? { ...l, ...x } : l)) });
+  };
+  useEffect(() => { if (!dirty || busy || saveError) return; const t = setTimeout(() => { save(latest.current).catch(e => toast((e as Error).message, true)); }, 900); return () => clearTimeout(t); }, [d, dirty, busy, saveError]);
 
   const byId = useMemo(() => new Map(products.map(p => [p.id, p])), [products]);
   const reading = data.pages.some(p => p.status === 'reading'), failed = data.pages.some(p => p.status === 'failed');
@@ -97,18 +138,28 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
   const actions = actionsFor(d), action = actions[0];
   const buying = action === 'receive', check = checkTotals(d);
   const live = d.lines.filter(l => !l.skip);
-  const needs = (l: DocLine) => !l.skip && (!!lineProblem(l) || (!d.own && !l.productId) || (buying && (l.delivered == null || (l.delivered > 0 && !l.locationId))));
+  const pack = (l: DocLine) => l.unitId ? byId.get(l.productId!)?.units.find(u => u.id === l.unitId)?.factor ?? 0 : 1000;
+  const invoice = buying && d.kind === 'invoice';
+  const stale = (l: DocLine) => l.delivered != null && (l.countedFactor ?? 1000) !== pack(l);
+  const needs = (l: DocLine) => !l.skip && (!!lineProblem(l) || (invoice && l.vat == null) || (buying && stale(l)) || (!d.own && !l.productId) || (buying && (l.delivered == null || (l.delivered > 0 && !l.locationId))));
   const waiting = d.lines.filter(needs).length;
-  const cost = (l: DocLine) => costOf(d, l, byId.get(l.productId!)?.vatRate ?? settings.vatRate) ?? 0;
-  const debt = live.reduce((a, l) => a + withVat(lineTotal(l.delivered ?? 0, cost(l)), l.vat ?? byId.get(l.productId!)?.vatRate ?? settings.vatRate), 0) + (d.totals.stamp ?? 0);
+  const { total: debt } = receiptAmounts(d, l => byId.get(l.productId!)?.vatRate ?? settings.vatRate);
+  const review = invoice && !can('purchases.approve') && (!d.orderId || d.lines.some(l => l.skip || l.qty !== l.delivered));
+  const nextProblem = () => {
+    const next = d.lines.findIndex((l, i) => i > (focus ?? -1) && needs(l));
+    const i = next < 0 ? d.lines.findIndex(needs) : next;
+    setFocus(i);
+    document.getElementById('review-line-' + i)?.focus();
+  };
   const receipt = data.receipts.find(r => r.id === d.receiptId);
-  const ready = !!action && (d.own || !!d.supplierId || action === 'keep') && (action === 'keep' || action === 'attach' || (live.length > 0 && live.every(l => (d.own ? l.productId || l.label : l.productId) && l.price != null && (buying ? l.delivered != null && (!l.delivered || l.locationId) : l.qty))));
+  const ready = !!action && (!invoice || check.ok) && (!buying || (!live.some(stale) && live.some(l => l.delivered)))
+    && (action !== 'attach' || d.kind !== 'invoice' || !!d.number.trim()) && (d.own || !!d.supplierId || action === 'keep') && (action === 'keep' || action === 'attach' || (live.length > 0 && live.every(l => (d.own ? l.productId || l.label : l.productId) && l.price != null && (buying ? l.delivered != null && (!l.delivered || l.locationId) : l.qty))));
   const allowed = action !== 'order' || can('purchases.write') ? action !== 'quote' || can('sales.sell') : false;
 
   const confirmAs = (a: Action, ask?: string) => { if (ask && !confirm(ask)) return; run(async () => {
     if (dirty || saving.current) await save(latest.current);
     const r = await post<{ number: string | null; pendingId?: number }>(`/documents/${data.id}/confirm`, { id: opId, version: version.current, action: a });
-    toast(r.pendingId ? "Réception envoyée à l'administrateur : elle diffère de la commande." : a === 'keep' ? 'Document gardé' : `${DONE[a]} : ${r.number}`);
+    toast(r.pendingId ? "Réception envoyée au responsable pour validation." : a === 'keep' ? 'Document gardé' : `${DONE[a]} : ${r.number}`);
   }); };
   const readAgain = (page: DocumentDetail['pages'][number], turn: number) => run(async () => {
     if (d.lines.some(l => l.page === page.id && (l.productId || l.delivered != null)) && !confirm('Relire remplace les lignes de cette page. Continuer ?')) return;
@@ -118,12 +169,19 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
     await post(`/documents/pages/${page.id}/read`, turn ? { photo, clean } : { clean }, UPLOAD);
   });
 
-  const label = action === 'receive' ? "Valider l'entrée en stock" : action === 'attach' ? `Rattacher à ${receipt?.number ?? 'la réception'}` : action === 'order' ? 'Préparer la commande' : action === 'quote' ? 'Créer le devis client' : 'Garder ce document';
-  const effect = action === 'receive' ? `${live.filter(l => l.delivered).length} article(s) entrent en stock. ${dt(debt)} s'ajoutent à ce que nous devons au fournisseur${d.totals.ttc != null && Math.abs(debt - d.totals.ttc) > 10 ? `, le papier dit ${dt(d.totals.ttc)}` : ''}.`
+  const label = review ? 'Soumettre au responsable' : action === 'receive' ? "Valider l'entrée en stock" : action === 'attach' ? `Rattacher à ${receipt?.number ?? 'la réception'}` : action === 'order' ? 'Préparer la commande' : action === 'quote' ? 'Créer le devis client' : 'Garder ce document';
+  const effect = review ? `Après accord du responsable, la réception ajoutera ${dt(debt)} à la dette fournisseur. Aucun mouvement avant son accord.` : action === 'receive' ? `${live.filter(l => l.delivered).length} article(s) entrent en stock. ${dt(debt)} s'ajoutent à ce que nous devons au fournisseur${d.totals.ttc != null && Math.abs(debt - d.totals.ttc) > 10 ? `, le papier dit ${dt(d.totals.ttc)}` : ''}.`
     : action === 'attach' ? `Le stock et la dette ne changent pas : la marchandise est déjà entrée.${receipt && d.totals.ttc != null && Math.abs(receipt.total - d.totals.ttc) > 10 ? ` Attention, la réception vaut ${dt(receipt.total)} et le papier ${dt(d.totals.ttc)}.` : ''}`
       : action === 'order' ? "Un devis n'ajoute rien au stock. Il prépare une commande, à approuver ensuite." : action === 'quote' ? "Le devis pourra être repris au comptoir. Le stock ne change pas." : 'Le stock et les comptes ne changent pas.';
 
   return <Page wide title={`${d.kind ? KINDS[d.kind] : 'Document'} ${d.number}`} actions={<Link className="button" to="/achats?onglet=documents">Tous les documents</Link>}>
+    {open && !reading && <div className="invoice-bar">
+      <div role="status" className={saveError ? 'bad' : dirty ? 'warn' : 'good'}>{saveError ? 'Non enregistré' : dirty ? 'Enregistrement…' : 'Brouillon enregistré'}</div>
+      {waiting > 0 && action !== 'attach' && <button type="button" className="link" onClick={nextProblem}>À vérifier ({waiting}) ↓</button>}
+      <button type="button" className="link" onClick={() => document.getElementById('invoice-summary')?.scrollIntoView()}>Bilan ↓</button>
+    </div>}
+    {saveError && <div role="alert" className="notice warn">{saveError} <button type="button" disabled={busy} onClick={() => run(() => save(latest.current))}>Réessayer</button>
+      <button type="button" onClick={() => { if (confirm('Abandonner les modifications locales et recharger la dernière version ?')) { setDirty(false); setSaveError(''); setD(data.draft); version.current = data.version; reload(); } }}>Recharger</button></div>}
     {reading && <div className="notice" role="status">Lecture du document en cours. Cela prend quelques secondes, parfois une minute sur un ancien PC.</div>}
     {failed && open && <div className="notice warn">La lecture n'a pas abouti. Relisez la page, ou tapez les lignes à la main.</div>}
     {open && !reading && !failed && !d.lines.length && <div className="notice warn">Aucune ligne n'a été reconnue. Si la photo est de travers, tournez-la. Sinon reprenez-la de plus près, à plat, ou tapez les lignes à la main.</div>}
@@ -135,7 +193,7 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
         {open && <div className="actions" style={{ marginTop: 8 }}><button disabled={busy || reading} onClick={() => readAgain(p, 1)}><RotateCw size={16} />Tourner et relire</button>{p.status === 'failed' && <button disabled={busy || reading} onClick={() => readAgain(p, 0)}>Relire</button>}</div>}</div>)}
         {open && <PhotoButton documentId={data.id} label="Ajouter une page" />}</div>
 
-      <fieldset disabled={locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+      <fieldset disabled={locked || busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         <section className="sheet"><div className="body grid">
           <Field label="Type de document"><select value={d.kind ?? ''} onChange={e => choose({ kind: (e.target.value || null) as DocKind | null })}><option value="">À préciser</option>{Object.entries(KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
           <Field label="Qui a écrit ce document ?"><select value={d.own === null ? '' : d.own ? 'own' : 'supplier'} onChange={e => choose({ own: e.target.value ? e.target.value === 'own' : null })}><option value="">À préciser</option><option value="supplier">Un fournisseur</option><option value="own">Notre magasin, pour un client</option></select></Field>
@@ -157,17 +215,24 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
           {!reading && d.lines.length > 0 && <div style={{ marginTop: 12 }}>{check.ok ? <p className="good">Les lignes, la TVA et les totaux concordent.</p> : check.problems.map(p => <p key={p} className="warn">{p}</p>)}</div>}</div></section>
 
         <section className="sheet"><header><h2>Lignes ({d.lines.length})</h2><div className="actions">{waiting > 0 && open && <label className="check"><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} />Seulement à compléter ({waiting})</label>}
-          {buying && live.some(l => l.delivered == null && l.qty != null) && <button type="button" onClick={() => edit({ lines: d.lines.map(l => (l.skip || l.delivered != null ? l : { ...l, delivered: l.qty })) })}>Tout est arrivé</button>}</div></header>
-          {d.lines.map((l, i) => (!only || needs(l) || focus === i) && <div key={i} onFocus={() => setFocus(i)}><LineEditor line={l} draft={d} n={i + 1} file={data.pages.find(p => p.id === l.page)?.file} products={products} product={byId.get(l.productId!)} locations={plan?.locations ?? []} buying={buying} ask={needs(l) && open} lastCost={data.lastCosts[l.productId!]}
+          {buying && live.some(l => l.delivered == null && l.qty != null) && <button type="button" onClick={() => edit({ lines: d.lines.map(l => (l.skip || l.delivered != null ? l : { ...l, delivered: l.qty, countedFactor: pack(l) })) })}>Tout est arrivé</button>}</div></header>
+          {d.lines.map((l, i) => (!only || needs(l) || focus === i) && <div key={i} id={'review-line-' + i} tabIndex={-1} className="review-row" onFocus={() => setFocus(i)}><LineEditor line={l} draft={d} n={i + 1} file={data.pages.find(p => p.id === l.page)?.file} products={products} product={byId.get(l.productId!)} locations={plan?.locations ?? []} buying={buying} ask={needs(l) && open} lastCost={data.lastCosts[l.productId!]}
             onChange={x => line(i, x)} onRemove={() => edit({ lines: d.lines.filter((_, j) => j !== i) })} onNew={() => setModal({ product: i })} /></div>)}
           {!d.lines.length && !reading && <Empty title="Aucune ligne" />}
           {open && <div className="body"><button type="button" onClick={() => { setOnly(false); edit({ lines: [...d.lines, emptyLine()] }); }}><Plus size={16} />Ajouter une ligne</button></div>}</section>
 
-        {open && !reading && <section className="sheet"><div className="body" style={{ display: 'grid', gap: 12 }}>
+        {open && !reading && <section className="sheet" id="invoice-summary"><header><h2>Bilan avant validation</h2></header><div className="body" style={{ display: 'grid', gap: 12 }}>
+          {buying && <div className="invoice-sum">
+            <div><span>Facturé TTC</span><strong>{d.totals.ttc == null ? '—' : dt(d.totals.ttc)}</strong></div>
+            <div><span>Reçu TTC</span><strong>{dt(debt)}</strong></div>
+            <div><span>Écart</span><strong className={debt === d.totals.ttc ? 'good' : 'warn'}>{d.totals.ttc == null ? '—' : dt(debt - d.totals.ttc)}</strong></div>
+          </div>}
+          {invoice && !check.ok && <div className="notice warn">{check.problems.join(' ')}</div>}
+          {buying && live.some(stale) && <p className="warn">Conditionnement modifié. Effacez la quantité livrée et recomptez.</p>}
           {!action ? <p className="warn">Précisez le type de document et qui l'a écrit.</p> : <p>{effect}</p>}
-          {action && !ready && <p className="warn">{!d.own && !d.supplierId ? 'Choisissez le fournisseur.' : `Il reste ${waiting || 'des'} ligne(s) à compléter.`}</p>}
+          {action && !ready && (!d.supplierId || waiting > 0) && <p className="warn">{!d.own && !d.supplierId ? 'Choisissez le fournisseur.' : `Il reste ${waiting || 'des'} ligne(s) à compléter.`}</p>}
           <div className="actions" style={{ justifyContent: 'flex-end' }}>
-            <button type="button" className="danger" disabled={busy} onClick={() => { if (confirm('Supprimer ce brouillon et ses photos ?')) run(async () => { await post(`/documents/${data.id}/dismiss`); navigate('/achats?onglet=documents'); }); }}>Supprimer</button>
+            <button type="button" className="danger" disabled={busy} onClick={() => { if (confirm('Supprimer ce brouillon et ses photos ?')) run(async () => { await post(`/documents/${data.id}/dismiss`); discard.current = true; navigate('/achats?onglet=documents'); }); }}>Supprimer</button>
             {action !== 'keep' && actions.includes('keep') && <button type="button" disabled={busy} onClick={() => confirmAs('keep', 'Garder la photo sans rien ajouter au stock ni aux comptes ?')}>Garder sans effet</button>}
             {action && allowed && <button type="button" className="primary" disabled={busy || !ready} onClick={() => confirmAs(action, check.ok || action === 'keep' ? undefined : `${check.problems.join('\n')}\n\nValider quand même ?`)}>{label}</button>}</div></div></section>}
       </fieldset></div>}
@@ -199,6 +264,7 @@ function LineEditor({ line: l, draft: d, n, file, products, product: p, location
       <Field label="Le papier compte en"><select value={l.unitId ?? ''} onChange={e => onChange({ unitId: Number(e.target.value) || null })}><option value="">{p.baseUnit}</option>{p.units.map(u => <option key={u.id} value={u.id}>{u.name} ({qu(u.factor, p.baseUnit)})</option>)}</select></Field>
       {buying && <><Field label="Quantité livrée" hint={l.delivered != null && l.unitId ? `= ${qu(Math.round((l.delivered * factor) / 1000), p.baseUnit)}` : l.qty != null && l.delivered == null ? 'Comptez avant de remplir' : undefined}><Num value={l.delivered} onChange={delivered => onChange({ delivered })} /></Field>
         <div className="field" style={{ gridColumn: 'span 2' }}><span>Ranger à</span><LocationPicker locations={locations} value={l.locationId} onChange={locationId => onChange({ locationId })} /></div></>}</div>}
+    {buying && p && l.delivered != null && <span className="sub">Stock total estimé · {qu(p.qty, p.baseUnit)} → {qu(p.qty + toBase(l.delivered, factor), p.baseUnit)}</span>}
     {buying && l.delivered != null && l.qty != null && l.delivered !== l.qty && <p className="warn">Livré {qt(l.delivered)} sur {qt(l.qty)}. Seul ce qui est livré entre en stock et s'ajoute à la dette.</p>}
     {p && (odd > 1.3 || odd < 0.7) && <p className="warn">{dt(Math.round(each!))} HT par {p.baseUnit}, contre {dt(Math.round(lastCost!))} à la dernière livraison. Vérifiez si le papier compte en {p.baseUnit} ou en boîte.</p>}
   </div>;

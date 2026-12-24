@@ -87,10 +87,23 @@ test('quotes of a supplier and of the shop are told apart, and neither touches s
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pc.png`, fullPage: true });
   await shoot(ownQuote);
   assert.equal(await page.getByLabel('Qui a écrit ce document ?').inputValue(), 'own');
+  // Some OCR builds read 16 instead of 15. Exercise the explicit correction.
+  const correction = page.getByRole('group', { name: 'Ligne 1' }).getByRole('button', { name: /donnent 15.*Corriger/ });
+  if (await correction.isVisible()) await correction.click();
   await page.getByRole('button', { name: 'Créer le devis client' }).click();
   await page.locator('.notice.good').getByText(/Devis client créé/).waitFor();
   await server.post('/login', account);
   assert.deepEqual(((await server.get('/drafts')) as { total: number }[]).map(d => d.total), [10_730_000]);
   assert.deepEqual(await server.get('/products'), []);
   assert.deepEqual(errors, []);
+});
+
+test('leaving a mobile invoice immediately saves its corrected number', async t => {
+  const { page, shoot } = await shop(t, { width: 390, height: 844 });
+  await shoot({ ...delivery, title: 'FACTURE', head: [['N°', 'FA7035'], ['Date', '14/03/2026'], ['Client', '77']], end: 'Facture' });
+  assert.equal(await page.getByLabel('Type de document').inputValue(), 'invoice');
+  await page.getByLabel('Numéro du document').fill('FA-7035-REV');
+  await page.getByRole('link', { name: 'Tous les documents' }).click();
+  await page.getByRole('link', { name: 'Facture FA-7035-REV' }).click();
+  assert.equal(await page.getByLabel('Numéro du document').inputValue(), 'FA-7035-REV');
 });
