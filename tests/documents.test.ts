@@ -196,6 +196,10 @@ test('columns are found by what they multiply to, on a tilted page and without t
   const r = readPage(tilted(rows));
   assert.deepEqual(r.lines.map(l => [l.ref, l.label, l.qty, l.price, l.amount]), [['AB100', 'TUBE 16X18', 15_000, 70_000, 1_050_000], ['AB200', 'CARRELAGE', 88_000, 30_000, 2_640_000], ['AB300', 'LAVABO', null, 120_000, 1_440_000]]);
   assert.deepEqual([r.ttc, r.totals.ttc, r.kind], [true, 5_130_000, null]);
+  // The place to look closer is where that quantity should stand: in its column, at the height of its line there.
+  const [gap] = r.gaps;
+  assert.equal(r.gaps.length, 1);
+  assert.ok(gap!.x0 < 1068 && gap!.x1 > 1100 && gap!.x1 < 1200 && gap!.y0 < 770 && gap!.y1 > 798, JSON.stringify(gap));
   assert.deepEqual(readPage({ width: 2000, height: 2800, words: [], baselines: [] }).lines, []);
 });
 test('on curled paper, whose short lines look level, each article still gets its own figures', () => {

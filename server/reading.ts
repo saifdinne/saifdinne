@@ -11,6 +11,8 @@ export interface TextLine { x0: number; y0: number; x1: number; y1: number }
 export interface Page { width: number; height: number; words: Word[]; /** Baselines, to follow a page that is not flat. */ baselines: TextLine[] }
 export interface ReadLine { ref: string; label: string; qty: number | null; price: number | null; amount: number | null; vat: number | null; box: Box }
 export interface Reading { kind: DocKind | null; number: string; date: string | null; ttc: boolean; lines: ReadLine[]; totals: Totals; text: string }
+/** Where a quantity should stand on the page when it was not read, to look closer. */
+export type Gap = Omit<Word, 'text' | 'confidence'>;
 
 interface Num { value: number; x0: number; x1: number; v: number; word: Word; decimals: number }
 interface Row {
@@ -142,7 +144,7 @@ const LEANS = Array.from({ length: 17 }, (_, i) => (i - 8) / 100), BENDS = [-0.1
 
 const HEADER: [string, RegExp][] = [['unit', /^\(?unite/], ['label', /desi|libel|article$|produit/], ['ref', /^ref|reference|^code/], ['qty', /^q(te|ua|t)/], ['vat', /tva/], ['cut', /rem/], ['amount', /montant|total/], ['price', /^p ?u|prix/]];
 
-export function readPage(page: Page): Reading {
+export function readPage(page: Page): Reading & { gaps: Gap[] } {
   const { rows, size } = bestRows(page);
   const text = rows.map(r => r.words.map(w => w.text).join(' ')).join('\n');
 
@@ -158,7 +160,7 @@ export function readPage(page: Page): Reading {
   const body = rows.filter(r => r.v > top && !isTotal(r) && !near.includes(r));
   const found = body.map(r => ({ r, t: triples(r.nums) }));
   const candidates = found.flatMap(f => f.t.map(t => ({ ...t, r: f.r })));
-  if (!candidates.length) return { ...headOf(rows, size, top || page.height / 2), ttc: false, lines: [], totals: readTotals(rows, null), text };
+  if (!candidates.length) return { ...headOf(rows, size, top || page.height / 2), ttc: false, lines: [], totals: readTotals(rows, null), text, gaps: [] };
   const wide = page.width * 0.035;
   const alike = (a: Triple & { r: Row }, b: Triple & { r: Row }) => Math.abs(a.qty.x1 - b.qty.x1) < wide * 1.6 && Math.abs(a.price.x1 - b.price.x1) < wide * 1.6 && Math.abs(a.amount.x1 - b.amount.x1) < wide * 1.6 && !a.cut === !b.cut;
   const score = (a: Triple & { r: Row }) => new Set(candidates.filter(b => alike(a, b)).map(b => b.r)).size + a.amount.x1 / page.width / 4 + a.price.x1 / page.width / 8;
@@ -174,7 +176,7 @@ export function readPage(page: Page): Reading {
 
   const first = Math.min(...team.map(t => t.r.v)), last = Math.max(...team.map(t => t.r.v));
   const pitch = team.length > 1 ? (last - first) / Math.max(1, new Set(team.map(t => t.r)).size - 1) : size * 2;
-  const lines: (ReadLine & { row: Row })[] = [], used = new Set<Num>();
+  const lines: (ReadLine & { row: Row; gap: Gap | null })[] = [], used = new Set<Num>();
   let end = false;
   for (const r of rows) {
     if (end || r.v <= top || near.includes(r)) continue;
@@ -192,7 +194,14 @@ export function readPage(page: Page): Reading {
       const under = title.get('unit');
       const { ref, label } = names(under ? words.filter(w => w.x0 < under.x0 - size * 0.5) : words, title.get('label'), size);
       const net = price ? (cut ? Math.round(price.value * (1 - cut.value / 100_000)) : price.value) : null;
-      lines.push({ row: r, ref, label, qty: qty?.value ?? null, price: net, amount: amount?.value ?? null, vat: vat ? vat.value / 1000 : null, box: boxOf(r, page, size) });
+      let gap: Gap | null = null;
+      if (!qty && price && amount) {
+        // Follow the line through the price and the amount back to the column of the quantities.
+        const a = price.word, b = amount.word, right = at.qty.a + at.qty.b * r.v, lean = (mid(b.y0, b.y1) - mid(a.y0, a.y1)) / (mid(b.x0, b.x1) - mid(a.x0, a.x1));
+        const y = mid(a.y0, a.y1) + lean * (right - mid(a.x0, a.x1));
+        gap = { x0: Math.max(0, right - size * 4), x1: right + size * 0.7, y0: Math.max(0, y - size * 0.9), y1: y + size * 0.9 };
+      }
+      lines.push({ row: r, gap, ref, label, qty: qty?.value ?? null, price: net, amount: amount?.value ?? null, vat: vat ? vat.value / 1000 : null, box: boxOf(r, page, size) });
     } else if (lines.length && gap < pitch * 0.95 && gap < size * 3 && words.length && !r.nums.some(n => n.decimals === 3)) {
       // A long name goes on under the first line.
       const prev = lines.at(-1)!;
@@ -219,7 +228,8 @@ export function readPage(page: Page): Reading {
   const rate = totals.ht && totals.vat != null ? RATES.find(v => Math.abs((totals.ht! * v) / 100 - totals.vat!) <= Math.max(5, lines.length * 2)) : undefined;
   return {
     ...headOf(rows, size, top || first), ttc, totals, text,
-    lines: lines.map(({ row: _row, ...l }) => ({ ...l, vat: l.vat ?? rate ?? null })),
+    gaps: lines.flatMap(l => (l.gap && l.qty == null ? [l.gap] : [])),
+    lines: lines.map(({ row: _row, gap: _gap, ...l }) => ({ ...l, vat: l.vat ?? rate ?? null })),
   };
 }
 
