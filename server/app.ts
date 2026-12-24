@@ -151,6 +151,7 @@ export function buildApp(db: Db, opts: { dist?: string; backups?: Backups; /** F
   large('/documents/pages')(async (req: FastifyRequest) => documents.addPage(ctxOf(req), z.object({ id: opId, documentId: ref.default(null), photo: jpeg, clean: jpeg }).parse(req.body)));
   large('/documents/pages/:id/read')(async (req: FastifyRequest) => documents.readAgain(ctxOf(req), num((req.params as any).id), z.object({ photo: jpeg.optional(), clean: jpeg }).parse(req.body)));
   post('/documents/:id', z.object({ version: id, draft }), (ctx, b, p) => documents.save(ctx, num(p.id), b.version, b.draft));
+  post('/documents/:id/suggest', z.object({ version: id, pageId: id }), (ctx, b, p) => documents.suggest(ctx, num(p.id), b.version, b.pageId));
   post('/documents/:id/confirm', z.object({ id: opId, version: id, action: z.enum(['receive', 'attach', 'order', 'quote', 'keep']) }), (ctx, b, p) => documents.confirm(ctx, num(p.id), b));
   post('/documents/:id/dismiss', none, (ctx, _b, p) => documents.dismiss(ctx, num(p.id)));
   post('/documents/:id/reopen', none, (ctx, _b, p) => documents.reopen(ctx, num(p.id)));

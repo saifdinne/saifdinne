@@ -7,6 +7,7 @@ import { checkNumber, keysOf, learnReceipt } from './invoices.ts';
 import { sameCodes } from '../shared/codes.ts';
 import { formatMoney, formatQty, lineTotal, normalize, withVat } from '../shared/units.ts';
 import { audit, can, fail, need, now, once, settings, type Ctx, type Db, type Row } from './db.ts';
+import { suggestInvoice, visionModel } from './invoice-vision.ts';
 import { jpegSize, readPhoto, stopReading } from './ocr.ts';
 import { receive, saveOrder, seesOrderPrices, unitOf } from './purchases.ts';
 import type { Reading } from './reading.ts';
@@ -58,6 +59,17 @@ export class Documents {
     return path;
   }
 
+  async suggest(ctx: Ctx, id: number, version: number, pageId: number) {
+    allowed(ctx);
+    this.current(id, version);
+    const page = this.db.get('SELECT file FROM document_pages WHERE id = ? AND document_id = ?', pageId, id)
+      ?? fail('Page introuvable.', 'not_found', 404);
+    const suggestion = await suggestInvoice(this.photo(ctx, page.file));
+    this.current(id, version);
+    audit(ctx, 'read', 'document', id, { pageId, model: visionModel() });
+    return suggestion;
+  }
+
   /** Keeps the photo, and reads it in the background. The same photo sent twice is the same document. */
   addPage(ctx: Ctx, input: { id: string; documentId: number | null; photo: Buffer; clean: Buffer }): { id: number; known: boolean } {
     allowed(ctx);
@@ -66,7 +78,10 @@ export class Documents {
     let page = 0;
     const r = once(ctx, input.id, 'document_page', () => {
       const known = this.db.get(`SELECT d.id FROM document_pages p JOIN documents d ON d.id = p.document_id WHERE p.file = ? AND d.status <> 'dismissed'`, file);
-      if (known) return { id: known.id as number, known: true };
+      if (known) {
+        if (input.documentId && input.documentId !== known.id) fail('Cette page appartient déjà à un autre document.', 'duplicate', 409);
+        return { id: known.id as number, known: true };
+      }
       let id = input.documentId;
       if (id) this.open(id);
       else {
@@ -190,6 +205,7 @@ export class Documents {
     return {
       id: r.id as number, at: r.at as string, status: r.status as 'open' | 'done' | 'dismissed', version: r.version as number, user: r.user as string, draft, result, pending: (pending ?? null) as { status: string; number: string | null } | null,
       pages: this.db.all<{ id: number; file: string; status: 'reading' | 'read' | 'failed' }>('SELECT id, file, status FROM document_pages WHERE document_id = ? ORDER BY id', id),
+      vision: !!visionModel(),
       lastCosts: Object.fromEntries(last.map(l => [l.product_id, l.cost])) as Record<number, number>,
       twin: this.twin(id, draft),
       already: this.already(id, draft),

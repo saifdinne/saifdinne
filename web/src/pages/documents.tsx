@@ -1,6 +1,7 @@
 import { Camera, Plus, RotateCw, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom';
+import type { Suggestion } from '../../../server/invoice-vision.ts';
 import type { DocumentDetail, DocumentRow } from '../../../server/documents.ts';
 import { actionsFor, checkTotals, costOf, emptyLine, lineProblem, receiptAmounts, resembling, type Action, type Box, type DocKind, type DocLine, type Draft, type Totals } from '../../../shared/documents.ts';
 import { normalize, toBase } from '../../../shared/units.ts';
@@ -15,18 +16,44 @@ const DONE: Record<Action, string> = { receive: 'Entré en stock', attach: 'Ratt
 const UPLOAD = 60_000;
 
 /** Opens the camera on a phone, or the files on a PC. */
-export function PhotoButton({ documentId, label = 'Photographier un document' }: { documentId?: number; label?: string }) {
+export function PhotoButton({ documentId, label = 'Photographier un document', disabled, beforeUpload }: {
+  documentId?: number; label?: string; disabled?: boolean; beforeUpload?: () => Promise<void>;
+}) {
   const { toast } = useSession();
   const { busy, run } = useAction();
+  const [progress, setProgress] = useState('');
   const navigate = useNavigate();
   const input = useRef<HTMLInputElement>(null);
   const send = (file: File) => run(async () => {
-    const r = await post<{ id: number; known: boolean }>('/documents/pages', { id: uid(), documentId: documentId ?? null, ...await preparePhoto(file) }, UPLOAD);
-    if (r.known) toast('Cette photo est déjà enregistrée.');
-    navigate(`/achats/documents/${r.id}`);
+    await beforeUpload?.();
+    let target = documentId ?? null;
+    const upload = async (image: Blob) => {
+      const r: { id: number; known: boolean } = await post('/documents/pages',
+        { id: uid(), documentId: target, ...await preparePhoto(image) }, UPLOAD);
+      target = r.id;
+      return r.known;
+    };
+    try {
+      if (file.type === 'application/pdf' || /[.]pdf$/i.test(file.name)) {
+        const { pdfPages } = await import('../pdf.ts');
+        for await (const { photo, n, total } of pdfPages(file)) {
+          setProgress(`Page ${n} / ${total}…`);
+          if (await upload(photo) && !documentId && n === 1) {
+            toast('Première page déjà présente. Vérifiez le document et ajoutez les pages manquantes.');
+            break;
+          }
+        }
+      } else if (await upload(file)) toast('Cette photo est déjà enregistrée.');
+    } catch (e) {
+      if (target && !documentId) throw new Error('Import interrompu. Vérifiez le nombre de pages avant de valider. ' + (e as Error).message);
+      throw e;
+    } finally {
+      setProgress('');
+      if (target && !documentId) navigate(`/achats/documents/${target}`);
+    }
   });
-  return <><button type="button" disabled={busy} onClick={() => input.current?.click()}><Camera size={18} />{busy ? 'Envoi de la photo…' : label}</button>
-    <input ref={input} type="file" accept="image/*" hidden aria-label={label} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) send(f); }} /></>;
+  return <><button type="button" disabled={busy || disabled} onClick={() => input.current?.click()}><Camera size={18} />{busy ? progress || 'Envoi en cours…' : label}</button>
+    <input ref={input} type="file" accept="image/*,application/pdf,.pdf" hidden aria-label={label} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) send(f); }} /></>;
 }
 
 export function DocumentList() {
@@ -36,7 +63,7 @@ export function DocumentList() {
   if (!data) return <Loading error={error} />;
   const matches = data.filter(d => (filter === 'all' || (d.approval ?? d.status) === filter)
     && normalize([d.supplier, d.number, d.receiptNumber, d.result?.number, d.kind && KINDS[d.kind]].join(' ')).includes(normalize(query.trim())));
-  return <><p className="sub" style={{ marginBottom: 12 }}>Photographiez une facture, un bon de livraison ou un devis. Rackwell le lit, vous vérifiez, et rien ne change avant votre validation.</p>
+  return <><p className="sub" style={{ marginBottom: 12 }}>Photographiez une facture, un bon de livraison ou un devis, ou importez un PDF de 10 pages maximum. Rackwell le lit, vous vérifiez, et rien ne change avant votre validation.</p>
     <div className="actions invoice-search">
       <input type="search" aria-label="Rechercher un document" placeholder="Fournisseur, facture, réception…" value={query} onChange={e => setQuery(e.target.value)} />
       <select aria-label="État du document" value={filter} onChange={e => setFilter(e.target.value)}>
@@ -77,6 +104,7 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
   const { data: customers } = useCustomers();
   const [d, setD] = useState(data.draft);
   const [dirty, setDirty] = useState(false);
+  const [suggestion, setSuggestion] = useState<{ pageId: number; version: number; value: Suggestion } | null>(null);
   const [saveError, setSaveError] = useState('');
   const discard = useRef(false);
   const leaving = useRef(false);
@@ -161,6 +189,25 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
     const r = await post<{ number: string | null; pendingId?: number }>(`/documents/${data.id}/confirm`, { id: opId, version: version.current, action: a });
     toast(r.pendingId ? "Réception envoyée au responsable pour validation." : a === 'keep' ? 'Document gardé' : `${DONE[a]} : ${r.number}`);
   }); };
+  const suggest = (pageId: number) => run(async () => {
+    if (dirty || saving.current) await save(latest.current);
+    const requested = version.current;
+    const value = await post<Suggestion>(`/documents/${data.id}/suggest`, { version: requested, pageId }, 100_000);
+    setSuggestion({ pageId, version: requested, value });
+  });
+  const applySuggestion = () => {
+    if (!suggestion || suggestion.version !== version.current || dirty) return;
+    if (!confirm('Remplacer les lignes de cette page et effacer leur comptage ? Les autres pages et les champs déjà renseignés sont conservés.')) return;
+    const { pageId, value } = suggestion;
+    const lines = d.lines.filter(l => l.page !== pageId);
+    const at = d.lines.findIndex(l => l.page === pageId);
+    lines.splice(at < 0 ? lines.length : at, 0, ...value.lines.map(l => ({ ...emptyLine(), ...l, page: pageId })));
+    edit({ number: d.number || value.number || '', date: d.date ?? value.date, lines,
+      totals: { ht: d.totals.ht ?? value.totals.ht, vat: d.totals.vat ?? value.totals.vat,
+        ttc: d.totals.ttc ?? value.totals.ttc, stamp: d.totals.stamp ?? value.totals.stamp } });
+    setOnly(false);
+    setSuggestion(null);
+  };
   const readAgain = (page: DocumentDetail['pages'][number], turn: number) => run(async () => {
     if (d.lines.some(l => l.page === page.id && (l.productId || l.delivered != null)) && !confirm('Relire remplace les lignes de cette page. Continuer ?')) return;
     if (dirty) await save(latest.current);
@@ -188,10 +235,11 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
     {data.status === 'done' && data.result && <div className={`notice ${data.pending?.status === 'rejected' ? 'warn' : 'good'}`}>{data.pending ? { pending: "En attente de l'accord de l'administrateur, dans Achats.", approved: `Entré en stock : ${data.pending.number}.`, rejected: 'La réception a été refusée. Le stock n\'a pas changé.' }[data.pending.status] : `${DONE[data.result.action]}${data.result.number ? ` : ${data.result.number}` : ''}.`} {data.result.action === 'quote' && 'Reprenez-le au comptoir.'} {data.pending?.status === 'rejected' && <button disabled={busy} onClick={() => run(() => post(`/documents/${data.id}/reopen`))}>Corriger et renvoyer</button>}</div>}
     {data.status === 'dismissed' && <div className="notice">Ce document a été supprimé.</div>}
     {data.status !== 'dismissed' && <div className="doc">
-      <div className="doc-photos">{data.pages.map((p, i) => <div key={p.id}><a className="doc-page" href={`/api/documents/photos/${p.file}`} target="_blank" rel="noreferrer"><img src={`/api/documents/photos/${p.file}`} alt={`Page ${i + 1} du document`} />
+      <div className="doc-photos"><span className="sub">{data.pages.length} page(s) · Vérifiez que la facture est complète.</span>{data.pages.map((p, i) => <div key={p.id}><a className="doc-page" href={`/api/documents/photos/${p.file}`} target="_blank" rel="noreferrer"><img src={`/api/documents/photos/${p.file}`} alt={`Page ${i + 1} du document`} />
         {focus != null && d.lines[focus]?.page === p.id && d.lines[focus]!.box && <mark style={{ left: `${d.lines[focus]!.box!.x0 * 100}%`, top: `${d.lines[focus]!.box!.y0 * 100}%`, width: `${(d.lines[focus]!.box!.x1 - d.lines[focus]!.box!.x0) * 100}%`, height: `${(d.lines[focus]!.box!.y1 - d.lines[focus]!.box!.y0) * 100}%` }} />}</a>
-        {open && <div className="actions" style={{ marginTop: 8 }}><button disabled={busy || reading} onClick={() => readAgain(p, 1)}><RotateCw size={16} />Tourner et relire</button>{p.status === 'failed' && <button disabled={busy || reading} onClick={() => readAgain(p, 0)}>Relire</button>}</div>}</div>)}
-        {open && <PhotoButton documentId={data.id} label="Ajouter une page" />}</div>
+        {open && <div className="actions" style={{ marginTop: 8 }}><button disabled={busy || reading} onClick={() => readAgain(p, 1)}><RotateCw size={16} />Tourner et relire</button>{p.status === 'failed' && <button disabled={busy || reading} onClick={() => readAgain(p, 0)}>Relire</button>}
+            {data.vision && <button type="button" disabled={busy} onClick={() => suggest(p.id)}>Lecture IA · manuscrit / عربي</button>}</div>}</div>)}
+        {open && <PhotoButton documentId={data.id} label="Ajouter une page" disabled={busy || reading} beforeUpload={async () => { if (dirty || saving.current) await save(latest.current); }} />}</div>
 
       <fieldset disabled={locked || busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         <section className="sheet"><div className="body grid">
@@ -210,6 +258,16 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
         {open && data.twin && !d.receiptId && <div className="notice warn">Le numéro {d.number} de ce fournisseur est déjà enregistré{data.twin.receipt ? ` dans la réception ${data.twin.number}` : ''}. {data.twin.document && <Link to={`/achats/documents/${data.twin.document}`}>Voir l'autre document</Link>}</div>}
         {open && data.already && !data.twin && buying && <div className="notice warn">Des articles de cette facture sont entrés le {date(data.already.at)} avec la réception {data.already.number}. S'il s'agit de la même marchandise, <button type="button" className="link" onClick={() => choose({ receiptId: data.already!.id, orderId: null })}>rattachez la facture à cette réception</button>.</div>}
 
+        {suggestion && open && <section className="sheet"><header><h2>Proposition IA · page {data.pages.findIndex(p => p.id === suggestion.pageId) + 1}</h2></header>
+          <div className="body">
+            <p className="warn">Comparez chaque chiffre à la photo. Vérifiez le mode HT ou TTC avant validation.</p>
+            <p>{suggestion.value.number || 'N° inconnu'} · {suggestion.value.date || 'Date inconnue'} · {suggestion.value.ttc == null ? 'Prix à vérifier' : suggestion.value.ttc ? 'TTC' : 'HT'}</p>
+            {suggestion.value.lines.map((l, i) => <p key={i}><bdi>{l.ref} {l.label}</bdi> · {l.qty == null ? '?' : qt(l.qty)} × {l.price == null ? '?' : dt(l.price)} · {l.amount == null ? '?' : dt(l.amount)}</p>)}
+            {!suggestion.value.lines.length && <p>Aucune ligne lisible. Saisissez les articles manuellement.</p>}
+            {suggestion.value.totals.ttc != null && <p>TTC · {dt(suggestion.value.totals.ttc)}</p>}
+            <div className="actions"><button type="button" onClick={() => setSuggestion(null)}>Ignorer</button>
+              <button type="button" disabled={dirty || version.current !== suggestion.version || !suggestion.value.lines.length || d.lines.filter(l => l.page !== suggestion.pageId).length + suggestion.value.lines.length > 300} onClick={applySuggestion}>Copier au brouillon</button></div>
+          </div></section>}
         <section className="sheet"><header><h2>Totaux du papier</h2></header><div className="body">
           <div className="doc-line" style={{ padding: 0, border: 0 }}><div className="fields">{([['ht', 'Total HT'], ['vat', 'TVA'], ['stamp', 'Timbre'], ['ttc', 'Total TTC']] as [keyof Totals, string][]).map(([k, t]) => <Field key={k} label={t}><Num money value={d.totals[k]} onChange={v => edit({ totals: { ...d.totals, [k]: v } })} /></Field>)}</div></div>
           {!reading && d.lines.length > 0 && <div style={{ marginTop: 12 }}>{check.ok ? <p className="good">Les lignes, la TVA et les totaux concordent.</p> : check.problems.map(p => <p key={p} className="warn">{p}</p>)}</div>}</div></section>

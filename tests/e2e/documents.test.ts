@@ -107,3 +107,22 @@ test('leaving a mobile invoice immediately saves its corrected number', async t 
   await page.getByRole('link', { name: 'Facture FA-7035-REV' }).click();
   assert.equal(await page.getByLabel('Numéro du document').inputValue(), 'FA-7035-REV');
 });
+
+test('two PDF pages stay together in one draft without posting stock', async t => {
+  const { page, server, errors } = await shop(t, { width: 390, height: 844 });
+  const print = await browser.newPage();
+  const doc = await photograph(browser, { ...delivery, title: 'FACTURE', head: [['N°', 'FA7035']], end: 'Facture' });
+  await print.setContent(`<style>@page{size:A4;margin:0}body{margin:0}img{width:100%;height:98vh;display:block}div{break-before:page}</style><img src="data:image/jpeg;base64,${doc.toString('base64')}"><div>ANNEXE 2 - Références de livraison</div>`);
+  const buffer = await print.pdf({ preferCSSPageSize: true });
+  await print.close();
+  await page.locator('input[type=file]').setInputFiles({ name: 'facture.pdf', mimeType: 'application/pdf', buffer });
+  await page.getByText('2 page(s) ·').waitFor({ timeout: 35000 });
+  await page.getByRole('heading', { name: 'Lignes (4)' }).waitFor({ timeout: 90000 });
+  assert.equal(await page.locator('.doc-page').count(), 2);
+  assert.equal(await page.getByLabel('Type de document').inputValue(), 'invoice');
+  await server.post('/login', account);
+  const papers = await server.get('/documents') as { status: string }[];
+  assert.deepEqual(papers.map(p => p.status), ['open']);
+  assert.deepEqual(await server.get('/products'), []);
+  assert.deepEqual(errors, []);
+});
