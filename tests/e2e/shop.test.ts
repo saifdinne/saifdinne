@@ -158,8 +158,8 @@ test('a browser stopped in the middle of a sale neither loses it nor offers it a
   await page.route('**/api/sales', () => {}); // never answers, and never reaches the server
   await sell(page);
   await page.waitForFunction(() => sessionStorage.getItem('sending'));
+  await page.reload(); // before unroute, which would let the held request reach the server
   await page.unroute('**/api/sales');
-  await page.reload();
   await page.getByText('Panier vide').waitFor();
   assert.equal(await kept(page), 1);
   await page.waitForFunction(() => document.querySelector('.banner') === null, null, { timeout: 5000 });
