@@ -143,7 +143,9 @@ test('invoice photos restore on a fresh machine and a lost photo never blocks th
   assert.equal(again.status, 0, again.stderr);
   assert.match(again.stdout, /1 photo\(s\).*introuvables[^]*2026-01-01 {2}F-7, Société Exemple/);
   assert.ok(!existsSync(photo));
-  assert.equal(new Db(target).get('SELECT COUNT(*) AS n FROM documents')!.n, 1);
+  const restored = new Db(target);
+  assert.equal(restored.get('SELECT COUNT(*) AS n FROM documents')!.n, 1);
+  restored.raw.close();
 });
 test('a photo lost before its first copy is reported, and the data and other photos are still saved', async t => {
   const dir = folder(t), file = join(dir, 'shop.db'), db = new Db(file);
