@@ -13,6 +13,7 @@
     "dev:web": "vite web",
     "build": "vite build web",
     "restore": "node server/restore.ts",
+    "password": "node server/password.ts",
     "demo": "node server/demo.ts",
     "demo:phones": "node server/demo.ts --phones",
     "test": "node --test --test-timeout=60000 \"tests/*.test.ts\"",

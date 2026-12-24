@@ -234,8 +234,8 @@ export function buildApp(db: Db, opts: { dist?: string; backups?: Backups; /** F
     const ctx = ctxOf(req);
     need(ctx, 'admin');
     const m = (v: number | null | undefined) => (v == null ? '' : (v / 1000).toFixed(3).replace('.', ','));
-    const rows = [['Référence', 'Désignation', 'Catégorie', 'Marque', 'Caractéristiques', 'Synonymes', 'Unité', 'Prix', 'Prix pro', "Prix d'achat", 'Code-barres', 'Stock min', 'Stock max', 'Quantité totale'],
-      ...catalog.listProducts(ctx).map(p => [p.sku, p.name, p.category, p.brand, p.specs, p.synonyms, p.baseUnit, m(p.price), m(p.proPrice), m(Math.round((p.avgCost ?? 0) / 1000)), p.barcodes[0]?.code ?? '', formatQty(p.minStock), formatQty(p.maxStock), formatQty(p.qty)])];
+    const rows = [['Référence', 'Désignation', 'Catégorie', 'Marque', 'Caractéristiques', 'Synonymes', 'Unité', 'Prix', 'Prix pro', "Prix d'achat", 'TVA', 'Code-barres', 'Stock min', 'Stock max', 'Quantité totale'],
+      ...catalog.listProducts(ctx).map(p => [p.sku, p.name, p.category, p.brand, p.specs, p.synonyms, p.baseUnit, m(p.price), m(p.proPrice), m(Math.round((p.avgCost ?? 0) / 1000)), p.vatRate, p.barcodes[0]?.code ?? '', formatQty(p.minStock), formatQty(p.maxStock), formatQty(p.qty)])];
     return reply.header('Content-Type', 'text/csv; charset=utf-8').header('Content-Disposition', `attachment; filename="articles-${today()}.csv"`)
       .send('\ufeff' + rows.map(r => r.map(reports.csvCell).join(';')).join('\r\n'));
   });

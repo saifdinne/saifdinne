@@ -42,6 +42,11 @@ Check (Get-ChildItem $usb -Filter 'rackwell-*.db') 'second copy written'
 Mine | Stop-Process -Force
 Check (Wait-Version $version) 'starts again by itself after a crash'
 
+$told = powershell -NoProfile -ExecutionPolicy Bypass -File "$package\installer.ps1" -MotDePasse patron | Out-String
+Check ($told -match '\b(\w{4}-\w{4}-\w{4})\b') 'a new password for an administrator who forgot it'
+Post '/login' @{ username = 'patron'; password = $Matches[1] } | Out-Null
+Check (@(Invoke-RestMethod "$base/customers" -WebSession $session)[0].name -eq 'Client gardé') 'it opens the account, without stopping Rackwell'
+
 $broken = Copy-Package 'broken' '99.0.0'
 # Worse than a crash at start: it also damages the data first.
 Set-Content "$broken\server\index.ts" "import { writeFileSync } from 'node:fs'; writeFileSync(process.env.RACKWELL_DB!, 'x'); process.exit(1);"

@@ -52,6 +52,26 @@ test('every confirmed sale survives when the program is killed in the middle of 
   } finally { db.close(); }
 });
 
+test('an administrator who forgot the password gets a new one on the main PC, while Rackwell runs', async t => {
+  const dir = folder(t), server = await start(t, dir, await freePort());
+  await server.post('/setup', { ...account, name: 'Patron', shopName: 'Test' });
+  await server.post('/users', { name: 'Vendeur', username: 'vendeur', password: 'motdepasse', roleId: 2, active: true });
+  const reset = (...args: string[]) => spawnSync(process.execPath, ['server/password.ts', ...args], { env: { ...process.env, RACKWELL_DB: join(dir, 'rackwell.db') }, encoding: 'utf8' });
+  for (const args of [[], ['vendeur'], ['inconnu']]) {
+    const r = reset(...args);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /patron {2}\(Patron\)/);
+  }
+  await server.get('/customers'); // nothing changed yet
+  const r = reset('Patron');
+  assert.equal(r.status, 0, r.stderr);
+  await assert.rejects(server.get('/customers'), 'signed out everywhere');
+  await assert.rejects(server.post('/login', account));
+  await server.post('/login', { username: 'patron', password: /mot de passe : (\S+)/.exec(r.stdout)![1] });
+  const [seen] = await server.get('/audit');
+  assert.deepEqual([seen.entity, seen.review, seen.detail.includes('poste principal'), seen.detail.includes('mot de passe : ')], ['user', 1, true, false]);
+});
+
 test('a backup can be restored, and the replaced database is kept', async t => {
   const dir = folder(t), file = join(dir, 'rackwell.db');
   const restore = (name?: string) => spawnSync(process.execPath, ['server/restore.ts', ...(name ? [name] : [])], { env: { ...process.env, RACKWELL_DB: file, RACKWELL_BACKUPS: '' }, encoding: 'utf8' });

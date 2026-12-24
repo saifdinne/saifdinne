@@ -182,11 +182,14 @@ export function parseCsv(text: string): string[][] {
 const COLUMNS: Record<string, string[]> = {
   sku: ['reference', 'ref', 'sku', 'code'], name: ['designation', 'nom', 'article', 'libelle'], category: ['categorie', 'famille'], brand: ['marque'],
   specs: ['caracteristiques', 'specifications'], synonyms: ['synonymes', 'autres noms'], unit: ['unite'], price: ['prix', 'prix de vente', 'prix ttc'],
-  proPrice: ['prix pro', 'prix professionnel', 'prix gros'], cost: ['cout', "prix d'achat", 'prix achat', 'cout ht'], barcode: ['code-barres', 'code barres', 'ean'],
+  proPrice: ['prix pro', 'prix professionnel', 'prix gros'], cost: ['cout', "prix d'achat", 'prix achat', 'cout ht'], vat: ['tva', 'tva %', 'tva (%)', 'taux tva', 'taux de tva'], barcode: ['code-barres', 'code barres', 'ean'],
   min: ['stock min', 'minimum'], max: ['stock max', 'maximum'], qty: ['stock', 'quantite'], location: ['emplacement'],
 };
 
-/** Creates or updates articles by reference. `dryRun` reports problems without saving anything. */
+/** Two rows that a person would take for the same article. */
+const sameAs = (p: { name: string; brand: string; specs: string }) => [p.name, p.brand, p.specs].map(normalize).join('|');
+
+/** Creates or updates articles by reference. `dryRun` reports problems without saving anything. `warnings` say what the file holds that is not used. */
 export function importProducts(ctx: Ctx, csv: string, dryRun: boolean) {
   need(ctx, 'admin');
   const { db } = ctx;
@@ -194,9 +197,15 @@ export function importProducts(ctx: Ctx, csv: string, dryRun: boolean) {
   if (!head) fail('Le fichier est vide.');
   const cols = head!.map(h => Object.keys(COLUMNS).find(k => COLUMNS[k]!.includes(normalize(h))));
   if (!cols.includes('name')) fail('La colonne « Désignation » est obligatoire.');
-  const errors: { row: number; message: string }[] = [];
-  let created = 0, updated = 0;
+  const twice = cols.findIndex((k, i) => k && cols.indexOf(k) < i);
+  if (twice > 0) fail(`Les colonnes « ${head![cols.indexOf(cols[twice])]} » et « ${head![twice]} » donnent la même information. Gardez-en une.`);
+  const errors: { row: number; message: string }[] = [], warnings: string[] = [];
+  const unused = head!.filter((h, i) => !cols[i] && h.trim());
+  if (unused.length) warnings.push(`Colonnes non reconnues, ignorées : ${unused.join(', ')}.`);
+  let created = 0, updated = 0, defaultVat = 0, keptCost = 0;
   const run = () => {
+    const known = new Map(db.all<{ sku: string; name: string; brand: string; specs: string }>('SELECT sku, name, brand, specs FROM products').map(p => [sameAs(p), p.sku]));
+    const refs = new Set<string>();
     rows.forEach((cells, i) => {
       const r: Row = {};
       cols.forEach((k, c) => { if (k) r[k] = (cells[c] ?? '').trim(); });
@@ -209,25 +218,35 @@ export function importProducts(ctx: Ctx, csv: string, dryRun: boolean) {
         };
         if (!r.name) fail('Désignation manquante.');
         const old = r.sku ? db.get('SELECT p.*, c.name AS category FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE sku = ?', r.sku) : null;
+        if (r.sku && refs.has(r.sku.toLowerCase())) fail(`La référence « ${r.sku} » est deux fois dans le fichier.`);
+        if (r.sku) refs.add(r.sku.toLowerCase());
+        // Without a reference, importing the same file again would create every article, and its stock, a second time.
+        const twin = r.sku ? undefined : known.get(sameAs({ name: r.name, brand: r.brand ?? '', specs: r.specs ?? '' }));
+        if (twin) fail(`« ${r.name} » existe déjà sous la référence ${twin}. Indiquez cette référence pour le mettre à jour, ou précisez la désignation.`);
         const units = old ? db.all('SELECT * FROM product_units WHERE product_id = ? AND active = 1', old.id) : [];
         const codes = old ? db.all('SELECT code, unit_id FROM barcodes WHERE product_id = ?', old.id) : [];
         const location = r.location ? db.get('SELECT id FROM locations WHERE code = ? AND active = 1', r.location) ?? fail(`Emplacement « ${r.location} » inconnu.`) : null;
         const cost = num('cost', "Prix d'achat");
         const qty = num('qty', 'Stock');
+        const vat = r.vat ? parseMilli(r.vat.replace(/\s*%$/, '')) : null;
+        if (r.vat && (vat == null || vat % 1000 || vat < 0 || vat > 100_000)) fail(`TVA « ${r.vat} » : indiquez un taux entier, par exemple 19.`);
         if (old && qty) fail("L'article existe déjà : corrigez son stock par un inventaire, pas par l'import.");
         db.tx(() => {
           const { id } = saveProduct(ctx, {
             id: old?.id, sku: r.sku, name: r.name, category: r.category || old?.category || '', brand: r.brand || old?.brand || '', specs: r.specs || old?.specs || '',
             synonyms: r.synonyms || old?.synonyms || '', baseUnit: r.unit || old?.base_unit || 'pièce', price: num('price', 'Prix') ?? old?.price ?? 0,
-            proPrice: num('proPrice', 'Prix pro') ?? old?.pro_price ?? null, vatRate: old?.vat_rate ?? settings(db).vatRate, minStock: num('min', 'Stock min') ?? old?.min_stock ?? 0,
+            proPrice: num('proPrice', 'Prix pro') ?? old?.pro_price ?? null, vatRate: vat != null ? vat / 1000 : old?.vat_rate ?? settings(db).vatRate, minStock: num('min', 'Stock min') ?? old?.min_stock ?? 0,
             maxStock: num('max', 'Stock max') ?? old?.max_stock ?? 0, defaultLocationId: location?.id ?? old?.default_location_id ?? null, active: true,
             units: units.map(u => ({ id: u.id, name: u.name, factor: u.factor, price: u.price, proPrice: u.pro_price })),
             // A code that is already known keeps its unit: the file does not say whether it is on the box or on the piece.
             barcodes: [...codes.map(c => ({ code: c.code, unitId: c.unit_id })), ...(r.barcode && !codes.some(c => codeKey(c.code) === codeKey(r.barcode)) ? [{ code: r.barcode as string }] : [])],
           });
-          if (cost != null && !old) db.run('UPDATE products SET avg_cost = ? WHERE id = ?', cost * 1000, id);
+          known.set(sameAs({ name: r.name, brand: r.brand || old?.brand || '', specs: r.specs || old?.specs || '' }), r.sku || db.get('SELECT sku FROM products WHERE id = ?', id)!.sku);
+          if (cost && !old?.avg_cost) db.run('UPDATE products SET avg_cost = ? WHERE id = ?', cost * 1000, id);
           if (qty) move(ctx, { productId: id, locationId: location?.id ?? 1, qty, type: 'opening', ref: 'import' });
         });
+        if (!old && vat == null) defaultVat++;
+        if (cost && old?.avg_cost && Math.round(old.avg_cost / 1000) !== cost) keptCost++;
         if (old) updated++; else created++;
       } catch (e) {
         errors.push({ row: i + 2, message: (e as Error).message });
@@ -237,6 +256,8 @@ export function importProducts(ctx: Ctx, csv: string, dryRun: boolean) {
   };
   const ROLLBACK = new Error('rollback');
   try { db.tx(run); } catch (e) { if (e !== ROLLBACK) throw e; }
+  if (defaultVat) warnings.push(`TVA absente pour ${defaultVat} nouvel(s) article(s) : ${settings(db).vatRate} % appliqués.`);
+  if (keptCost) warnings.push(`Prix d'achat ignoré pour ${keptCost} article(s) qui ont déjà un coût. Corrigez-le sur la fiche de l'article.`);
   if (!dryRun && !errors.length) audit(ctx, 'import', 'product', null, { created, updated });
-  return { created, updated, errors, saved: !dryRun && !errors.length };
+  return { created, updated, errors, warnings, saved: !dryRun && !errors.length };
 }
