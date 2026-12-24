@@ -101,6 +101,7 @@ chcp 65001 >nul
 cd /d "$target"
 set "NODE_ENV=production"
 set "PORT=$Port"
+set "PORT_HTTPS=$($Port + 443)"
 set "RACKWELL_DB=$data\rackwell.db"
 if exist "$options" call "$options"
 :boucle
@@ -133,7 +134,7 @@ if (-not (Wait-Rackwell $version)) {
 
 # 5. Open the shop network, add the shortcut, and tidy up.
 Remove-NetFirewallRule -Name 'Rackwell' -ErrorAction SilentlyContinue
-New-NetFirewallRule -Name 'Rackwell' -DisplayName 'Rackwell' -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow -Profile Private, Domain -RemoteAddress LocalSubnet | Out-Null
+New-NetFirewallRule -Name 'Rackwell' -DisplayName 'Rackwell' -Direction Inbound -Protocol TCP -LocalPort $Port, ($Port + 443) -Action Allow -Profile Private, Domain -RemoteAddress LocalSubnet | Out-Null
 [IO.File]::WriteAllText((Join-Path $env:PUBLIC 'Desktop\Rackwell.url'), "[InternetShortcut]`r`nURL=http://localhost:$Port`r`n")
 Get-ChildItem (Join-Path $app 'versions') -Directory | Sort-Object CreationTime -Descending | Select-Object -Skip 2 | Remove-Item -Recurse -Force
 Get-ChildItem $data -Directory -Filter 'avant-*' | Sort-Object Name -Descending | Select-Object -Skip 3 | Remove-Item -Recurse -Force

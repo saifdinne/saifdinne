@@ -42,12 +42,14 @@ export function codeOwners(products: Product[], text: string): Hit[] {
   }
   return hits;
 }
-/** The article of a code, or null when no article or several have it. */
-export function findByCode(products: Product[], text: string) {
-  const hits = codeOwners(products, text);
-  return hits.length === 1 ? hits[0]! : null;
-}
 export const sharedCode = (hits: Hit[]) => `Ce code désigne plusieurs articles : ${[...new Set(hits.map(h => `« ${h.product.name} »`))].join(', ')}. Choisissez l'article à la main, puis corrigez ses codes.`;
+
+/** What the camera found: one article, or the reason to show. */
+export function readCode(products: Product[], code: string): { hit: Hit } | { hit: null; problem: string } {
+  const hits = codeOwners(products, code);
+  if (hits.length === 1) return { hit: hits[0]! };
+  return { hit: null, problem: hits.length ? sharedCode(hits) : `Code ${code} inconnu.` };
+}
 
 /** Articles with a code that another one, or another of their units, also has. */
 export function withSharedCodes(products: Product[]) {

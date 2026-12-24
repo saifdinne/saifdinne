@@ -1,4 +1,4 @@
-import { BarChart3, Boxes, ClipboardList, Home, LogOut, Map as MapIcon, Menu, Receipt, Settings as Gear, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
+import { BarChart3, Boxes, ClipboardList, Home, LogOut, Map as MapIcon, Menu, Printer, Receipt, Settings as Gear, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import type { Permission } from '../../shared/permissions.ts';
@@ -9,6 +9,7 @@ import { Customers, CustomerPage } from './pages/customers.tsx';
 import { DocumentPage } from './pages/documents.tsx';
 import { HomePage } from './pages/home.tsx';
 import { Pos } from './pages/pos.tsx';
+import { Printing } from './pages/printing.tsx';
 import { ImportPage, ProductPage, Products } from './pages/products.tsx';
 import { Purchases } from './pages/purchases.tsx';
 import { Reports } from './pages/reports.tsx';
@@ -21,7 +22,7 @@ const Plan = lazy(() => import('./pages/plan.tsx'));
 const NAV: [string, string, typeof Home, Permission | null][] = [
   ['/', 'Accueil', Home, null], ['/vente', 'Comptoir', ShoppingCart, 'sales.sell'], ['/caisse', 'Caisse', Wallet, 'cash.use'], ['/ventes', 'Ventes', Receipt, 'sales.sell'],
   ['/articles', 'Articles', Boxes, null], ['/achats', 'Achats', Truck, 'stock.receive'], ['/stock', 'Stock', ClipboardList, 'stock.move'], ['/plan', 'Plan', MapIcon, null],
-  ['/clients', 'Clients', Users, null], ['/rapports', 'Rapports', BarChart3, 'finance.view'], ['/reglages', 'Réglages', Gear, 'admin'],
+  ['/clients', 'Clients', Users, null], ['/impression', 'Impression', Printer, 'sales.sell'], ['/rapports', 'Rapports', BarChart3, 'finance.view'], ['/reglages', 'Réglages', Gear, 'admin'],
 ];
 
 export function App() {
@@ -77,7 +78,7 @@ function Gate({ setup, onDone }: { setup?: boolean; onDone: () => void }) {
 function Shell({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const user = me.user!, shop = me.settings!.shopId;
   const [toasts, setToasts] = useState<{ id: number; text: string; bad?: boolean }[]>([]);
-  const [paper, setPaper] = useState<{ node: ReactNode; page: string } | null>(null);
+  const [paper, setPaper] = useState<{ node: ReactNode; page: string; done: () => void } | null>(null);
   const [menu, setMenu] = useState(false);
   const online = useOnline();
   const waiting = useWaiting();
@@ -88,13 +89,13 @@ function Shell({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const session = useMemo(() => {
     const perms = new Set(user.permissions);
     return {
-      user, settings: me.settings!, reloadMe, can: (p: Permission) => perms.has(p),
+      user, settings: me.settings!, securePort: me.securePort ?? null, reloadMe, can: (p: Permission) => perms.has(p),
       toast: (text: string, bad?: boolean) => {
         const id = Math.random();
         setToasts(t => [...t.slice(-2), { id, text, bad }]);
         setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), bad ? 7000 : 3500);
       },
-      print: (node: ReactNode, page: 'ticket' | 'a4' | 'label') => setPaper({ node, page }),
+      print: (node: ReactNode, page: 'ticket' | 'a4' | 'label') => new Promise<void>(done => setPaper({ node, page, done })),
     };
   }, [me, reloadMe, user]);
 
@@ -102,7 +103,7 @@ function Shell({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   useEffect(() => { const el = box.current; if (!el) return; if (el.matches(':popover-open')) el.hidePopover(); if (toasts.length) el.showPopover(); }, [toasts]);
   useEffect(() => {
     if (!paper) return;
-    const done = () => setPaper(null);
+    const done = () => { setPaper(null); paper.done(); };
     window.addEventListener('afterprint', done);
     const t = setTimeout(() => window.print(), 80);
     return () => { clearTimeout(t); window.removeEventListener('afterprint', done); };
@@ -143,6 +144,7 @@ function Shell({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
             <Route path="/plan" element={<Plan />} />
             <Route path="/clients" element={<Customers />} />
             <Route path="/clients/:id" element={<CustomerPage />} />
+            <Route path="/impression" element={<Printing />} />
             <Route path="/rapports" element={<Reports />} />
             <Route path="/reglages" element={<Admin />} />
             <Route path="*" element={<Navigate to="/" replace />} />
