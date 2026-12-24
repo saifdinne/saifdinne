@@ -10,7 +10,7 @@ export interface Word { text: string; confidence: number; x0: number; y0: number
 export interface TextLine { x0: number; y0: number; x1: number; y1: number }
 export interface Page { width: number; height: number; words: Word[]; /** Baselines, to follow a page that is not flat. */ baselines: TextLine[] }
 export interface ReadLine { ref: string; label: string; qty: number | null; price: number | null; amount: number | null; vat: number | null; box: Box }
-export interface Reading { kind: DocKind | null; number: string; date: string | null; ttc: boolean; lines: ReadLine[]; totals: Totals; /** Transport, FODEC and other amounts printed near the totals, to be proven by them. */ charges?: number[]; text: string; /** Written across the page, often by hand. For the person who checks, never used as a figure. */ across?: string[] }
+export interface Reading { kind: DocKind | null; number: string; date: string | null; ttc: boolean; lines: ReadLine[]; totals: Totals; /** Transport, FODEC and other amounts printed near the totals, to be proven by them. */ charges?: number[]; text: string; /** Written across the page, often by hand. For the person who checks, never used as a figure. */ across?: string[]; /** Rows that did not become lines. */ rest?: { text: string; label: string; amount: number | null; box: Box }[] }
 
 interface Num { value: number; x0: number; x1: number; v: number; word: Word; decimals: number }
 interface Row { v: number; words: Word[]; nums: Num[] }
@@ -59,8 +59,8 @@ function straighten(page: Page, lean: number, bend: number) {
 const NUMBER = /^-?\d{1,3}(?:[ .]?\d{3})*(?:[.,]\d{1,3})?$|^\d+(?:[.,]\d{1,3})?$/;
 const clean = (t: string) => t.replace(/^[|[\](){}_'"‘’:;.,-]+|[|[\](){}_'"‘’:;,-]+$/g, '').trim();
 
-/** A figure without the currency written against it. */
-const amountOf = (t: string) => clean(clean(t).replace(/^[£€$]|(?:[£€$]|dt|tnd)$/i, ''));
+/** A figure without the currency, or the sign of multiplication or percentage, or a unit (40m) written against it. */
+const amountOf = (t: string) => clean(clean(t).replace(/^[£€$x×*](?=[\d.,]+$)|(?<=^[\d.,]+)(?:[£€$x×*%]|dt|tnd|ml?|kg|pcs?|pces?)$/i, ''));
 
 /** Numbers of one row. "1 234,500" arrives as two words and is one number. */
 function numbers(words: Word[], v: number): Num[] {
@@ -84,7 +84,7 @@ function numbers(words: Word[], v: number): Num[] {
 function toRows(page: Page, lean = 0, bend = 0): { rows: Row[]; size: number; level: (w: Word) => number } {
   const size = median(page.words.filter(w => w.confidence > 80 && w.text.length > 2).map(w => w.y1 - w.y0)) || 20;
   const level = straighten(page, lean, bend);
-  const words = page.words.filter(w => w.confidence > 25 && w.y1 - w.y0 > size * 0.35 && w.y1 - w.y0 < size * 4 && /[\p{L}\d%°]/u.test(w.text)).map(w => ({ w, v: level(w) })).sort((a, b) => a.v - b.v);
+  const words = page.words.filter(w => w.confidence > 25 && w.y1 - w.y0 > size * 0.35 && w.y1 - w.y0 < size * 4 && /[\p{L}\d%°#]/u.test(w.text)).map(w => ({ w, v: level(w) })).sort((a, b) => a.v - b.v);
   const groups: { v: number; list: { w: Word; v: number }[] }[] = [];
   for (const x of words) {
     const g = groups.at(-1);
@@ -97,10 +97,11 @@ function toRows(page: Page, lean = 0, bend = 0): { rows: Row[]; size: number; le
 
 
 type Triple = { qty: Num; price: Num; amount: Num; cut: Num | null };
+/** Two figures and their product to the right. Which of the two is the quantity is decided for the whole table. */
 function triples(nums: Num[]): Triple[] {
   const out: Triple[] = [];
   for (const amount of nums) for (const price of nums) for (const qty of nums) {
-    if (!(qty.x1 < price.x1 && price.x1 < amount.x1) || !amount.value || !qty.value || amount.decimals < 2 || price.decimals < 1) continue;
+    if (!(qty.x1 < price.x1 && price.x1 < amount.x1) || !amount.value || !qty.value || amount.decimals < 2 || Math.max(price.decimals, qty.decimals) < 1) continue;
     if (multiplies(qty.value, price.value, amount.value)) out.push({ qty, price, amount, cut: null });
     else for (const cut of nums) if (cut.x1 > price.x1 && cut.x1 < amount.x1 && cut.value > 0 && cut.value < 100_000 && multiplies(qty.value, price.value * (1 - cut.value / 100_000), amount.value)) out.push({ qty, price, amount, cut });
   }
@@ -123,11 +124,21 @@ function bestRows(page: Page) {
     const apart = found.reduce((a, t) => { const at = [t.qty, t.price, t.amount].map(n => next.level(n.word)); return a + Math.max(...at) - Math.min(...at); }, 0) / found.length / next.size + Math.abs(bend);
     if (found.length > most || apart < loosest) { best = next; most = found.length; loosest = apart; }
   }
+  if (most) return best;
+  // Nothing adds up: the best rows bring names and figures together, are few, and never put two words in one place. The measured lean stays unless another is clearly better.
+  const { size } = measured;
+  const together = (rows: Row[]) => rows.reduce((n, r) => n + (r.nums.length ? (hasName(r.words) ? 1 : -1) : 0) - (r.words.some((w, i) => i > 0 && w.x0 < r.words[i - 1]!.x1 - size * 0.5) ? 3 : 0), 0) - rows.length;
+  let score = together(best.rows) + 1;
+  for (const lean of [...LEANS].sort((a, b) => Math.abs(a) - Math.abs(b))) {
+    const next = toRows(page, lean), s = together(next.rows);
+    if (s > score) { best = next; score = s; }
+  }
   return best;
 }
+const hasName = (words: Word[]) => words.some(w => /\p{L}{3}/u.test(w.text));
 const LEANS = Array.from({ length: 17 }, (_, i) => (i - 8) / 100), BENDS = [-0.12, -0.06, 0, 0.06, 0.12];
 
-const HEADER: [string, RegExp][] = [['unit', /^\(?unite/], ['label', /desi|libel|article$|produit/], ['ref', /^ref|reference|^code/], ['qty', /^q(te|ua|t)/], ['vat', /tva/], ['cut', /rem/], ['amount', /montant|total/], ['price', /^p ?u|prix/]];
+const HEADER: [string, RegExp][] = [['unit', /^\(?unite/], ['label', /desi|libel|articles?$|produit|descri|^items?$/], ['ref', /^ref|reference|^code/], ['qty', /^q(te|ua|t)|^(nbre|nombre|heures|hours)/], ['vat', /tva|^vat/], ['cut', /rem|discount/], ['amount', /montant|total|amount/], ['price', /^p ?u|^p ?v$|prix|price|^rate/]];
 
 export function readPage(page: Page): Reading {
   const { rows, size } = bestRows(page);
@@ -147,15 +158,19 @@ export function readPage(page: Page): Reading {
   const candidates = found.flatMap(f => f.t.map(t => ({ ...t, r: f.r })));
   const wide = page.width * 0.035;
   if (!candidates.length) {
-    const found = namesAndAmounts(rows.filter(r => r.v > top && !near.includes(r)), page, size, wide), read = readTotals(rows, null);
-    // A simple paper has one total and does not say which. It is what has to be paid.
-    if (Object.values(read.totals).every(v => v == null)) read.totals.ttc = rows.filter(r => BARE.test(label(r)) && r.nums.length === 1 && r.nums[0]!.decimals > 1).at(-1)?.nums[0]!.value ?? null;
-    return { ...headOf(rows, size, top || found[0]?.v || page.height / 2), ttc: read.totals.ht == null && read.totals.ttc != null, lines: found.map(({ v: _v, ...l }) => l), ...read, text };
+    const table = rows.filter(r => r.v > top && (!near.includes(r) || (r.nums.length > 0 && hasName(r.words) && !titles(r).size))), end = table.findIndex(r => closes(r));
+    const lines = table.slice(0, end < 0 ? undefined : end), titled = byTitles(lines, title, page, size);
+    const amounts = titled.length ? titled : namesAndAmounts(lines, page, size, wide);
+    const found = amounts.length ? amounts : quantitiesAndNames(lines, page, size, wide), read = readTotals(rows, found.length && found.every(l => l.amount != null) ? found.reduce((a, l) => a + l.amount!, 0) : null);
+    return { ...headOf(rows, size, top || found[0]?.row.v || page.height / 2), ttc: read.totals.ht == null && read.totals.ttc != null, lines: found.map(({ row: _row, ...l }) => l), ...read, text, rest: restOf(rows, found.map(l => l.row), page, size) };
   }
   const alike = (a: Triple & { r: Row }, b: Triple & { r: Row }) => Math.abs(a.qty.x1 - b.qty.x1) < wide * 1.6 && Math.abs(a.price.x1 - b.price.x1) < wide * 1.6 && Math.abs(a.amount.x1 - b.amount.x1) < wide * 1.6 && !a.cut === !b.cut;
   const score = (a: Triple & { r: Row }) => new Set(candidates.filter(b => alike(a, b)).map(b => b.r)).size + a.amount.x1 / page.width / 4 + a.price.x1 / page.width / 8;
   const lead = candidates.reduce((a, b) => (score(b) > score(a) ? b : a));
   const team = candidates.filter(c => alike(lead, c));
+  // 5 × 18,400 and 18,400 × 5 give the same amount. The titles tell which is the quantity; without them, prices are printed with more decimals.
+  const [q, p] = [title.get('qty'), title.get('price')], digits = (role: 'qty' | 'price') => team.reduce((a, t) => a + t[role].decimals, 0);
+  if (q && p ? q.x0 > p.x0 : digits('qty') > digits('price')) for (const t of candidates) [t.qty, t.price] = [t.price, t.qty];
   const track = (role: 'qty' | 'price' | 'amount') => steady(team.map(t => [t.r.v, t[role].x1]), wide);
   const at = { qty: track('qty'), price: track('price'), amount: track('amount') };
   const cutAt = lead.cut ? steady(team.map(t => [t.r.v, t.cut!.x1]), wide) : null;
@@ -166,32 +181,44 @@ export function readPage(page: Page): Reading {
 
   const first = Math.min(...team.map(t => t.r.v)), last = Math.max(...team.map(t => t.r.v));
   const pitch = team.length > 1 ? (last - first) / Math.max(1, new Set(team.map(t => t.r)).size - 1) : size * 2;
-  const lines: (ReadLine & { row: Row })[] = [], used = new Set<Num>();
+  const col = (role: 'qty' | 'price', r: Row) => at[role].a + at[role].b * r.v;
+  // Most papers put the name before the figures, some after the quantity.
+  const left = (r: Row) => r.words.filter(w => w.x1 < Math.min(col('qty', r), col('price', r)) - size * 0.5), inside = (r: Row) => r.words.filter(w => w.x0 > col('qty', r) - size * 0.2 && w.x1 < col('price', r) - size && !r.nums.some(n => n.word === w && n.decimals > 0));
+  const after = team.filter(t => hasName(inside(t.r))).length > team.filter(t => hasName(left(t.r))).length;
+  const lines: (ReadLine & { row: Row; words: Word[] })[] = [], used = new Set<Num>();
   let end = false;
   for (const r of rows) {
     if (end || r.v <= top || near.includes(r)) continue;
-    if (r.v > first && (isTotal(r) || (CHARGES.test(label(r)) && r.nums.length === 1))) { end = true; continue; }
+    if (r.v > first && (closes(r) || (CHARGES.test(label(r)) && r.nums.filter(n => n.decimals > 1).length === 1))) { end = true; continue; }
     const taken: Num[] = [];
     const amount = comma(pick(r, at.amount, taken), lead.amount); if (amount) taken.push(amount);
     const price = comma(pick(r, at.price, taken), lead.price); if (price) taken.push(price);
     const qty = pick(r, at.qty, taken); if (qty) taken.push(qty);
     const cut = cutAt ? pick(r, cutAt, taken) : undefined; if (cut) taken.push(cut);
     const gap = lines.length ? r.v - lines.at(-1)!.row.v : 0;
-    const words = r.words.filter(w => w.x1 < Math.min(qty?.x0 ?? Infinity, at.qty.a + at.qty.b * r.v - size * 0.5) && w.confidence > 35);
+    const words = (after ? inside(r).filter(w => w !== qty?.word) : left(r).filter(w => w.x1 < Math.min(qty?.x0 ?? Infinity, price?.x0 ?? Infinity))).filter(w => w.confidence > 35);
     if ([amount, price, qty].filter(Boolean).length >= 2) {
       for (const n of taken) used.add(n);
       const vat = r.nums.filter(n => !taken.includes(n) && n.x0 > (qty?.x1 ?? 0) && RATES.includes(n.value / 1000)).sort((a, b) => far(a, title.get('vat')) - far(b, title.get('vat')))[0];
-      const under = title.get('unit');
-      const { ref, label } = names(under ? words.filter(w => w.x0 < under.x0 - size * 0.5) : words, title.get('label'), size);
+      const under = title.get('unit'), name = title.get('label');
       const net = price ? (cut ? Math.round(price.value * (1 - cut.value / 100_000)) : price.value) : null;
-      lines.push({ row: r, ref, label, qty: qty?.value ?? null, price: net, amount: amount?.value ?? null, vat: vat ? vat.value / 1000 : null, box: boxOf(r, page, size) });
-    } else if (lines.length && gap < pitch * 0.95 && gap < size * 3 && words.length && !r.nums.some(n => n.decimals === 3)) {
+      lines.push({ row: r, words: !under ? words : name && under.x0 < name.x0 ? words.filter(w => w.x0 > name.x0 - size) : words.filter(w => w.x0 < under.x0 - size * 0.5), ref: '', label: '', qty: qty?.value ?? null, price: net, amount: amount?.value ?? null, vat: vat ? vat.value / 1000 : null, box: boxOf(r, page, size) });
+    } else if (lines.length && hasName(lines.at(-1)!.words) && gap < pitch * 0.95 && gap < size * 3 && words.length && !r.nums.some(n => n.decimals === 3)) {
       // A long name goes on under the first line.
       const prev = lines.at(-1)!;
-      prev.label = `${prev.label} ${words.map(w => clean(w.text)).join(' ')}`.trim();
+      prev.words.push(...words);
       prev.box = { ...prev.box, y1: Math.max(prev.box.y1, boxOf({ ...r, words }, page, size).y1) };
     }
   }
+
+  // On till receipts the name stands above its figures.
+  if (lines.filter(l => !hasName(l.words)).length > lines.length / 2) for (const [i, l] of lines.entries()) {
+    const over = rows.filter(r => r.v < l.row.v && r.v > (lines[i - 1]?.row.v ?? l.row.v - Math.min(pitch, size * 3)) && !r.nums.some(n => n.decimals > 1) && hasName(r.words));
+    if (!hasName(l.words) && over.length) { l.words = over.flatMap(r => r.words); l.box = boxOf({ ...l.row, words: [...l.words, ...l.row.words] }, page, size); }
+  }
+  // A column that only counts the lines is not part of their names.
+  const counted = lines.length > 1 && lines.filter((l, i) => l.words[0] && clean(l.words[0].text) === String(i + 1)).length > lines.length * 0.7;
+  for (const l of lines) Object.assign(l, names(counted ? l.words.slice(1) : l.words, title.get('label'), size));
 
   // On a bent page a figure can slip to the row beside. It comes back only when it makes the line add up.
   const loose = rows.filter(r => r.v > top && !near.includes(r)).flatMap(r => r.nums).filter(n => !used.has(n));
@@ -211,31 +238,74 @@ export function readPage(page: Page): Reading {
   const rate = totals.ht && totals.vat != null ? RATES.find(v => Math.abs((totals.ht! * v) / 100 - totals.vat!) <= Math.max(5, lines.length * 2)) : undefined;
   return {
     ...headOf(rows, size, top || first), ttc, totals, charges, text,
-    lines: lines.map(({ row: _row, ...l }) => ({ ...l, vat: l.vat ?? rate ?? null })),
+    lines: lines.map(({ row: _row, words: _words, ...l }) => ({ ...l, vat: l.vat ?? rate ?? null })),
+    rest: restOf(rows, lines.map(l => l.row), page, size),
   };
 }
 
-const BARE = /^total\b(?!.*(?:h\.?t|tva|ttc|remise))/;
+/** Everything else that was read, each row ready to become a line if a person says so. */
+function restOf(rows: Row[], used: Row[], page: Page, size: number): NonNullable<Reading['rest']> {
+  return rows.filter(r => !used.includes(r) && hasName(r.words)).slice(0, 80).map(r => {
+    const n = r.nums.filter(n => n.decimals > 1).at(-1);
+    return { text: r.words.map(w => w.text).join(' ').slice(0, 200), label: r.words.filter(w => !n || w.x1 <= n.x0 + 1).map(w => clean(w.text)).filter(Boolean).join(' ').slice(0, 200), amount: n?.value ?? null, box: boxOf(r, page, size) };
+  });
+}
+
+const BARE = /^total\b(?!.*(?:h\.?t|tva|ttc|remise))|^(amount|total|balance) due\b/;
+/** The rows below the articles start here. */
+const closes = (r: Row) => isTotal(r) || (r.nums.length > 0 && triples(r.nums).length === 0 && (BARE.test(label(r)) || /^(sous.?total|subtotal|tva|vat)\b/.test(label(r))));
+
+type Found = ReadLine & { row: Row };
+/** Nothing multiplies on this paper, for example a delivery note without prices: the titles of the columns say what each figure is. */
+function byTitles(body: Row[], title: Map<string, Word>, page: Page, size: number): Found[] {
+  const roles = (['qty', 'price', 'amount'] as const).filter(k => title.has(k));
+  if (!title.has('label') || !roles.length) return [];
+  const name = title.get('label')!, next = Math.min(...[...title.values()].map(w => w.x0).filter(x => x > name.x1), Infinity);
+  const near = (n: Num, w: Word) => Math.min(Math.abs(n.x1 - w.x1), Math.abs(n.x0 - w.x0), Math.abs(mid(n.x0, n.x1) - mid(w.x0, w.x1)));
+  const out: Found[] = [];
+  for (const r of body) {
+    const line: Found = { row: r, ref: '', label: '', qty: null, price: null, amount: null, vat: null, box: boxOf(r, page, size) }, taken: Word[] = [];
+    for (const n of r.nums) {
+      const [w, k] = [...title].map(([k, w]) => [near(n, w), k] as const).sort((a, b) => a[0] - b[0])[0]!;
+      const role = roles.find(x => x === k);
+      if (role && w < page.width * 0.05 && line[role] == null) { line[role] = n.value; taken.push(...r.words.filter(x => x.x0 >= n.x0 - 1 && x.x1 <= n.x1 + 1)); }
+    }
+    const words = r.words.filter(w => !taken.includes(w) && w.confidence > 35 && w.x0 < next - size * 0.5);
+    if (!taken.length || !hasName(words)) continue;
+    out.push({ ...line, ...names(words, name, size) });
+  }
+  return out;
+}
 
 /**
  * Simple papers, often written by hand, give a name and an amount and nothing else. The quantity and the price stay empty:
  * nothing on the paper proves them. An amount without a name is kept too, for the person to say what it is.
  */
-function namesAndAmounts(body: Row[], page: Page, size: number, wide: number): (ReadLine & { v: number })[] {
-  const end = body.findIndex(r => (isTotal(r) || /^(sous )?total\b|^tva\b/.test(label(r))) && r.nums.length > 0);
-  const rows = body.slice(0, end < 0 ? undefined : end).filter(r => !/\b(tel|fax|gsm)\b/.test(label(r))).map(r => ({ r, n: r.nums.filter(n => n.decimals > 1 && n.value > 0).at(-1) })).filter(x => x.n != null) as { r: Row; n: Num }[];
+function namesAndAmounts(body: Row[], page: Page, size: number, wide: number): Found[] {
+  const rows = body.filter(r => !/\b(tel|fax|gsm)\b/.test(label(r))).map(r => ({ r, n: r.nums.filter(n => n.decimals > 1 && n.value > 0).at(-1) })).filter(x => x.n != null) as { r: Row; n: Num }[];
   const name = (r: Row, n: Num) => r.words.filter(w => w.x1 < n.x0 && w.confidence > 35 && /[\p{L}\d]/u.test(w.text));
   const named = (r: Row, n: Num) => name(r, n).some(w => /\p{L}{2}/u.test(w.text));
   const column = rows.map(a => rows.filter(b => Math.abs(a.n.x1 - b.n.x1) < wide)).sort((a, b) => b.length - a.length)[0] ?? [];
   if (column.filter(x => named(x.r, x.n)).length < 2) return [];
-  return column.map(({ r, n }) => ({ v: r.v, ...names(name(r, n), undefined, size), qty: null, price: null, amount: n.value, vat: null, box: boxOf(r, page, size) }));
+  return column.map(({ r, n }) => ({ row: r, ...names(name(r, n), undefined, size), qty: null, price: null, amount: n.value, vat: null, box: boxOf(r, page, size) }));
+}
+
+/** A list such as "5 Ampoule LED": whole numbers one under the other, each followed by a name. A column that only counts the lines says nothing. */
+function quantitiesAndNames(body: Row[], page: Page, size: number, wide: number): Found[] {
+  const rows = body.flatMap(r => { const w = r.words[0], n = w && r.nums.find(n => n.word === w && n.decimals === 0 && n.value > 0); return n && hasName(r.words.slice(1)) ? [{ r, n }] : []; });
+  const column = rows.map(a => rows.filter(b => Math.abs(a.n.x0 - b.n.x0) < wide)).sort((a, b) => b.length - a.length)[0] ?? [];
+  if (column.length < 3 || column.length < body.length * 0.6 || column.every((x, i) => x.n.value === (i + 1) * 1000)) return [];
+  return column.map(({ r, n }) => ({ row: r, ...names(r.words.slice(1), undefined, size), qty: n.value, price: null, amount: null, vat: null, box: boxOf(r, page, size) }));
 }
 
 const far = (n: Num, w: Word | undefined) => (w ? Math.abs(mid(n.x0, n.x1) - mid(w.x0, w.x1)) : -n.x1);
 
 /** Splits the start of a line in reference and name. The reference is the first word, when it looks like a code. */
 function names(words: Word[], title: Word | undefined, size: number) {
-  const list = words.map(w => ({ t: clean(w.text), w })).filter(x => x.t && (x.t.length > 1 || /[A-Za-z0-9]/.test(x.t)));
+  const list = words.map(w => ({ t: clean(w.text), w })).filter(x => x.t && /[\p{L}\d]/u.test(x.t));
+  // The sign of multiplication, as in 5 x 18,400.
+  while (list.length > 1 && /^[x×*]$/i.test(list[0]!.t)) list.shift();
+  while (list.length > 1 && /^[x×*]$/i.test(list.at(-1)!.t)) list.pop();
   // Marks at the edge of the paper or of the table, far from the text.
   while (list.length > 1 && list[0]!.t.length < 3 && list[1]!.w.x0 - list[0]!.w.x1 > size * 2) list.shift();
   // The unit of the paper, such as a lonely P, stands in a column of its own.
@@ -256,14 +326,18 @@ function boxOf(r: Row, page: Page, size: number): Box {
 
 const TOTAL: [keyof Totals, RegExp][] = [['stamp', /timbre/], ['ttc', /ttc|payer/], ['vat', /(total|montant).*tva|^tva/], ['ht', /(total|net|montant).* h\.?t|h\.?t.* net/]];
 const CHARGES = /\b(transport|port|fodec|frais|livraison)\b/;
-const label = (r: Row) => normalize(r.words.filter(w => w.confidence > 40).map(w => w.text).join(' '));
+/** A T written by hand is often read as a J. */
+const label = (r: Row) => normalize(r.words.filter(w => w.confidence > 40).map(w => w.text).join(' ')).replace(/\bjotal\b/g, 'total');
 const isTotal = (r: Row) => /(total|net).*(h\.?t|ttc|tva|payer)|net a payer|timbre|base h\.?t/.test(label(r)) && r.words.filter(w => /\p{L}{2}/u.test(w.text)).length <= 9 && triples(r.nums).length === 0;
 
 /** The totals at the bottom. They are kept only as printed; whether they agree is checked elsewhere. */
 function readTotals(rows: Row[], sum: number | null): { totals: Totals; charges: number[] } {
   const seen: Record<keyof Totals, number[]> = { ht: [], vat: [], stamp: [], ttc: [] }, charges: number[] = [];
   const from = rows.findIndex(r => triples(r.nums).length);
-  for (const r of rows.slice(from + 1)) {
+  const titled = (r: Row) => TOTAL.some(([, re]) => re.test(label(r))) && triples(r.nums).length === 0 && r.nums.some(n => n.decimals === 3);
+  const below = rows.slice(from + 1);
+  // Some papers print them above the table.
+  for (const r of below.some(titled) ? below : rows.slice(0, Math.max(0, from))) {
     if (triples(r.nums).length) continue;
     // A row can hold two tables side by side, so each amount belongs to the words just before it.
     const items = [...r.words].sort((a, b) => a.x0 - b.x0);
@@ -289,7 +363,26 @@ function readTotals(rows: Row[], sum: number | null): { totals: Totals; charges:
     return sure;
   };
   const sure = addUp(rest, rest, rest, false) ?? addUp(seen.ttc, seen.ht, seen.vat, true);
-  return { totals: sure ?? { ht: seen.ht.at(-1) ?? null, vat: seen.vat.at(-1) ?? null, stamp: seen.stamp.at(-1) ?? null, ttc: seen.ttc.at(-1) ?? null }, charges };
+  const totals: Totals = sure ?? { ht: seen.ht.at(-1) ?? null, vat: seen.vat.at(-1) ?? null, stamp: seen.stamp.at(-1) ?? null, ttc: seen.ttc.at(-1) ?? null };
+  // A simple paper has one total and does not say which. It is what has to be paid.
+  const bare = rows.filter(r => BARE.test(label(r)) && r.nums.length === 1 && triples(r.nums).length === 0).map(r => r.nums[0]!).findLast(n => n.decimals > 1 || n.value === sum)?.value;
+  if (totals.ttc == null && bare && (totals.ht == null || bare >= totals.ht)) totals.ttc = bare;
+  return { totals, charges };
+}
+
+/** A slash written by hand is often read as a 1: 5/3/2026 becomes 51312026. Beside the word date, and only when a single day fits. */
+function loose(words: { w: Word; v: number }[]): string | null {
+  for (const [i, { w }] of words.entries()) {
+    const t = clean(w.text), seen = new Set<string>();
+    if (!/^(date|le|1e)\W*$/i.test(words[i - 1]?.w.text ?? '') || !/^[\d/]{6,10}$/.test(t)) continue;
+    for (const a of [1, 2]) for (const b of [1, 2]) {
+      const d = new RegExp(`^(\\d{${a}})[/1](\\d{${b}})[/1](20\\d{2}|\\d{2})$`).exec(t);
+      const iso = d && `${d[3]!.length === 2 ? `20${d[3]}` : d[3]}-${d[2]!.padStart(2, '0')}-${d[1]!.padStart(2, '0')}`;
+      if (iso && !Number.isNaN(Date.parse(iso)) && new Date(iso).toISOString().startsWith(iso)) seen.add(iso);
+    }
+    if (seen.size === 1) return [...seen][0]!;
+  }
+  return null;
 }
 
 const KINDS: [DocKind, RegExp][] = [['credit', /\bavoir\b/g], ['delivery', /bon de livraison|\bb\.? ?l\.? ?n|\bbl ?\d{2,}/g], ['order', /bon de commande/g], ['quote', /\bdevis\b|facture pro ?forma/g], ['invoice', /\bfacture\b(?! pro)/g]];
@@ -311,22 +404,26 @@ function headOf(rows: Row[], size: number, top: number): Pick<Reading, 'kind' | 
     const iso = `${d[3]!.length === 2 ? `20${d[3]}` : d[3]}-${d[2]!.padStart(2, '0')}-${d[1]!.padStart(2, '0')}`;
     if (!Number.isNaN(Date.parse(iso)) && new Date(iso).toISOString().startsWith(iso)) { date = iso; break; }
   }
+  date ??= loose(above);
   // The number is just below or to the right of its title.
   const page = above.filter(x => /^page$/i.test(clean(x.w.text)));
-  const marks = above.filter(x => (/^(numero|n[°o]|num)$/.test(normalize(clean(x.w.text)).replace(/[.:]/g, '')) || /^n°/i.test(x.w.text))
+  const marks = above.filter(x => (/^(numero|n[°o]|num|number|ticket)$/.test(normalize(clean(x.w.text)).replace(/[.:]/g, '')) || x.w.text === '#' || /^n°/i.test(x.w.text))
     && !page.some(p => Math.abs(p.v - x.v) < size && x.w.x0 > p.w.x0 && x.w.x0 - p.w.x1 < size * 2));
-  const codes = above.filter(x => x.w.confidence > 45 && /^[A-Z]{0,5}[-/]?\d[\d/-]{2,14}$/i.test(clean(x.w.text)) && !/\d{2}[/.-]\d{2}[/.-]\d{2}/.test(x.w.text));
+  const codes = above.filter(x => x.w.confidence > 45 && /^[A-Z]{0,5}[-/]?\d[\d/-]{0,14}$/i.test(clean(x.w.text)) && !/\d{1,2}[/.-]\d{1,2}[/.-]\d{2}/.test(x.w.text)
+    && !above.some(y => /^(date|le)\W*$/i.test(y.w.text) && Math.abs(y.v - x.v) < size * 0.5 && y.w.x1 <= x.w.x0 && x.w.x0 - y.w.x1 < size * 3));
   let number = '', near = Infinity;
   for (const m of marks) for (const c of codes) {
     const dx = mid(c.w.x0, c.w.x1) - mid(m.w.x0, m.w.x1), dy = c.v - m.v;
     if (dy < -size || dy > size * 5 || dx < -size * 5) continue;
+    // A very short number is only believed right beside its title.
+    if (clean(c.w.text).length < 3 && (Math.abs(dy) > size * 0.8 || c.w.x0 < m.w.x0 || c.w.x0 - m.w.x1 > size * 3)) continue;
     const d = Math.hypot(dx, Math.abs(dy) < size * 0.8 ? 0 : dy * 2);
     if (d < near && d < size * 16) { near = d; number = clean(c.w.text); }
   }
   // Written against its title, as in N°0147.
-  if (!number) number = above.map(x => /^n[°o]\W*(\d[\d/-]{1,14})$/i.exec(x.w.text)?.[1]).find(t => t) ?? '';
+  if (!number) number = above.map(x => /^(?:n[°o]|num[ée]ro|no)\W*([A-Z]{0,5}[-/]?\d[\d/-]{0,14})$/i.exec(x.w.text)?.[1]).find(t => t) ?? '';
   // Or it announces itself, as in BL1234.
-  if (!number) number = codes.map(c => clean(c.w.text)).find(t => /^(BL|FA|FC|FV|DE|DV|AV)[-/]?\d{3,}$/i.test(t)) ?? '';
+  if (!number) number = codes.map(c => clean(c.w.text)).find(t => /^(BL|FA|FC|FV|DE|DV|AV)[-/]?\d{3,}[\d/-]*$/i.test(t)) ?? '';
   // Many programs number their papers by kind: BL1234, DE250001.
   const kind = voted ?? (votes.length ? null : PREFIX[/^[A-Z]+/i.exec(number)?.[0].toUpperCase() ?? ''] ?? null);
   return { kind, number, date };

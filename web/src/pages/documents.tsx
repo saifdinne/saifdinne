@@ -179,6 +179,11 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
     if (x.qty && now.price == null && now.amount != null) x = { ...x, price: Math.round((now.amount * 1000) / x.qty) };
     edit({ lines: d.lines.map((l, j) => (j === i ? { ...l, ...x } : l)) });
   };
+  // Text that was read and did not become a line. Once added, it is found again by its place on the photo.
+  const texts = data.pages.flatMap(p => p.rest.map(r => ({ ...r, page: p.id })));
+  const from = (l: DocLine, r: { page: number; box: Box }) => l.page === r.page && l.box?.y0 === r.box.y0 && l.box.x0 === r.box.x0;
+  const rest = texts.filter(r => !d.lines.some(l => from(l, r))), understood = d.lines.some(l => l.box && !texts.some(r => from(l, r)));
+  const priced = (l: DocLine): DocLine => (!l.skip && l.price == null && l.qty && l.amount != null ? { ...l, price: Math.round((l.amount * 1000) / l.qty) } : l);
   useEffect(() => { if (!dirty || busy || saveError) return; const t = setTimeout(() => { save(latest.current).catch(e => toast((e as Error).message, true)); }, 900); return () => clearTimeout(t); }, [d, dirty, busy, saveError]);
 
   const byId = useMemo(() => new Map(products.map(p => [p.id, p])), [products]);
@@ -271,7 +276,7 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
     {asking && <div className="notice" role="status">Lecture IA locale en cours. Le brouillon reste intact jusqu’à votre accord.</div>}
     {reading && <div className="notice" role="status">Lecture du document en cours. Cela prend quelques secondes, parfois une minute sur un ancien PC.</div>}
     {failed && open && <div className="notice warn">La lecture n'a pas abouti. Relisez la page, ou tapez les lignes à la main.</div>}
-    {open && !reading && !failed && !d.lines.length && <div className="notice warn">Aucune ligne n'a été reconnue. Si la photo est de travers, tournez-la. Sinon reprenez-la de plus près, à plat, ou tapez les lignes à la main.</div>}
+    {open && !reading && !failed && !d.lines.length && <div className="notice warn">Aucune ligne n'a été reconnue. Si la photo est de travers, tournez-la. Sinon reprenez-la de plus près, à plat, {rest.length > 0 ? <><button type="button" className="link" onClick={() => document.getElementById('read-text')?.scrollIntoView()}>choisissez les articles dans le texte lu</button>, ou</> : 'ou'} tapez les lignes à la main.</div>}
     {data.status === 'done' && data.result && <div className={`notice ${data.pending?.status === 'rejected' ? 'warn' : 'good'}`}>{data.pending ? { pending: "En attente de l'accord de l'administrateur, dans Achats.", approved: `Entré en stock : ${data.pending.number}.`, rejected: 'La réception a été refusée. Le stock n\'a pas changé.' }[data.pending.status] : `${DONE[data.result.action]}${data.result.number ? ` : ${data.result.number}` : ''}.`} {data.result.action === 'quote' && 'Reprenez-le au comptoir.'} {data.pending?.status === 'rejected' && <button disabled={busy} onClick={() => run(() => post(`/documents/${data.id}/reopen`))}>Corriger et renvoyer</button>}</div>}
     {data.status === 'dismissed' && <div className="notice">Ce document a été supprimé.</div>}
     {data.status !== 'dismissed' && <div className="doc">
@@ -318,11 +323,16 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
           {invoice && !reading && (check.differences.length > 0 || !!d.reason) && <Field label="Pourquoi accepter cet écart ?" hint={can('purchases.approve') ? "La dette suivra le total TTC du papier. Le motif reste dans l'historique." : 'Le responsable verra le motif avant de décider.'}><input value={d.reason ?? ''} maxLength={300} placeholder="Par exemple : remise accordée au téléphone" onChange={e => edit({ reason: e.target.value })} /></Field>}</div></section>
 
         <section className="sheet"><header><h2>Lignes ({d.lines.length})</h2><div className="actions">{waiting > 0 && open && <label className="check"><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} />Seulement à compléter ({waiting})</label>}
+          {open && live.some(l => priced(l) !== l) && <button type="button" onClick={() => edit({ lines: d.lines.map(priced) })}>Calculer les prix manquants</button>}
           {buying && live.some(l => l.delivered == null && l.qty != null) && <button type="button" onClick={() => edit({ lines: d.lines.map(l => (l.skip || l.delivered != null ? l : { ...l, delivered: l.qty, countedFactor: pack(l) })) })}>Tout est arrivé</button>}</div></header>
           {d.lines.map((l, i) => (!only || needs(l) || focus === i) && <div key={i} id={'review-line-' + i} tabIndex={-1} className="review-row" onFocus={() => setFocus(i)}><LineEditor line={l} draft={d} n={i + 1} file={data.pages.find(p => p.id === l.page)?.file} products={products} product={byId.get(l.productId!)} locations={plan?.locations ?? []} buying={buying} ask={needs(l) && open} lastCost={data.lastCosts[l.productId!]}
             onChange={x => line(i, x)} onRemove={() => edit({ lines: d.lines.filter((_, j) => j !== i) })} onNew={() => setModal({ product: i })} /></div>)}
           {!d.lines.length && !reading && <Empty title="Aucune ligne" />}
           {open && <div className="body"><button type="button" onClick={() => { setOnly(false); edit({ lines: [...d.lines, emptyLine()] }); }}><Plus size={16} />Ajouter une ligne</button></div>}</section>
+
+        {open && !reading && rest.length > 0 && <section className="sheet" id="read-text"><details className="body" open={!understood}><summary>Texte lu, hors des lignes ({rest.length})</summary>
+          <p className="sub">Un article manque ? Ajoutez son texte aux lignes, puis complétez.</p>
+          {rest.map((r, i) => <div key={i} className="split"><span><bdi>{r.text}</bdi></span><button type="button" className="link" aria-label={`Ajouter aux lignes : ${r.text}`} onClick={() => { setOnly(false); edit({ lines: [...d.lines, { ...emptyLine(), label: r.label, amount: r.amount, box: r.box, page: r.page }] }); }}>Ajouter</button></div>)}</details></section>}
 
         {open && !reading && <section className="sheet" id="invoice-summary"><header><h2>Bilan avant validation</h2></header><div className="body" style={{ display: 'grid', gap: 12 }}>
           {buying && <div className="invoice-sum">

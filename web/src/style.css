@@ -206,7 +206,8 @@ dialog > header { display: flex; justify-content: space-between; align-items: ce
 .invoice-bar [role=status] { margin-right: auto; font-weight: 600; }
 .invoice-bar button { min-height: 34px; }
 .invoice-bar ~ .doc .doc-photos { top: 62px; max-height: calc(100dvh - 76px); }
-.review-row, #invoice-summary { scroll-margin-top: 116px; }
+.review-row, #invoice-summary, #read-text { scroll-margin-top: 116px; }
+#read-text .split { padding: 6px 0; border-top: 1px solid var(--line); } #read-text bdi { overflow-wrap: anywhere; }
 .invoice-sum { display: grid; grid-template-columns: repeat(auto-fit,minmax(96px,1fr)); gap: 10px; padding: 12px; background: var(--hover); border-radius: var(--r); }
 .invoice-sum span { color: var(--quiet); font-size: 13px; display: block; }
 .invoice-sum strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

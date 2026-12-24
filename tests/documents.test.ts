@@ -242,6 +242,36 @@ test('amounts below the lines, such as the VAT, do not become articles', () => {
   const r = readPage(tilted([[900, [['Collier', 200], ['8,250', 1700]]], [960, [['Robinet', 200], ['41,000', 1700]]], [1100, [['Total', 1300], ['HT', 1380], ['49,250', 1700]]], [1160, [['TVA', 1300], ['9,358', 1700]]], [1220, [['Total', 1300], ['TTC', 1380], ['58,608', 1700]]]]));
   assert.deepEqual([r.lines.map(l => l.label), r.totals.ht, r.totals.vat, r.totals.ttc, r.ttc], [['Collier', 'Robinet'], 49_250, 9_358, 58_608, false]);
 });
+test('the columns may stand in another order, with names after the quantity, a discount, or totals above', () => {
+  const read = (rows: Parameters<typeof tilted>[0]) => { const r = readPage(tilted(rows)); return { ...r, lines: r.lines.map(l => [l.label, l.qty, l.price, l.amount]) }; };
+  // Price before the quantity.
+  assert.deepEqual(read([[800, [['Article', 220], ['Prix', 1000], ['Qté', 1300], ['Montant', 1700]]], [860, [['Collier', 220], ['8,250', 1000], ['4', 1300], ['33,000', 1700]]], [920, [['Robinet', 220], ['41,000', 1000], ['12', 1300], ['492,000', 1700]]]]).lines,
+    [['Collier', 4_000, 8_250, 33_000], ['Robinet', 12_000, 41_000, 492_000]]);
+  // The quantity first, with its unit, then the name.
+  assert.deepEqual(read([[800, [['Qté', 180], ['Unité', 330], ['Désignation', 620], ['Prix', 1300], ['Montant', 1700]]], [860, [['4', 180], ['pce', 330], ['Collier', 560], ['8,250', 1300], ['33,000', 1700]]], [920, [['12m', 180], ['pce', 330], ['Robinet', 560], ['41,000', 1300], ['492,000', 1700]]]]).lines,
+    [['Collier', 4_000, 8_250, 33_000], ['Robinet', 12_000, 41_000, 492_000]]);
+  // A discount for each line: the price kept is the net one.
+  assert.deepEqual(read([[800, [['Article', 220], ['Qté', 900], ['Prix', 1150], ['Remise', 1400], ['Montant', 1700]]], [860, [['Collier', 220], ['4', 900], ['10,000', 1150], ['10%', 1400], ['36,000', 1700]]], [920, [['Robinet', 220], ['3', 900], ['40,000', 1150], ['10%', 1400], ['108,000', 1700]]]]).lines,
+    [['Collier', 4_000, 9_000, 36_000], ['Robinet', 3_000, 36_000, 108_000]]);
+  const above = read([[500, [['Total', 1300], ['HT', 1380], ['525,000', 1700]]], [560, [['TVA', 1300], ['99,750', 1700]]], [620, [['Total', 1300], ['TTC', 1380], ['624,750', 1700]]], [800, [['Article', 220], ['Qté', 900], ['Prix', 1300], ['Montant', 1700]]], [860, [['Collier', 220], ['4', 900], ['8,250', 1300], ['33,000', 1700]]], [920, [['Robinet', 220], ['12', 900], ['41,000', 1300], ['492,000', 1700]]]]);
+  assert.deepEqual([above.lines.length, above.totals.ht, above.totals.vat, above.totals.ttc], [2, 525_000, 99_750, 624_750]);
+});
+test('lists without prices and till receipts give lines too', () => {
+  const lines = (rows: Parameters<typeof tilted>[0]) => readPage(tilted(rows)).lines.map(l => [l.label, l.qty, l.price, l.amount]);
+  assert.deepEqual(lines([[800, [['Désignation', 300], ['Quantité', 1500]]], [860, [['Collier', 230], ['4', 1500]]], [920, [['Robinet', 230], ['12', 1500]]]]), [['Collier', 4_000, null, null], ['Robinet', 12_000, null, null]]);
+  assert.deepEqual(lines([[800, [['7', 150], ['Collier', 300]]], [860, [['2', 150], ['Robinet', 300]]], [920, [['12', 150], ['Siphon', 300]]]]), [['Collier', 7_000, null, null], ['Robinet', 2_000, null, null], ['Siphon', 12_000, null, null]]);
+  // Counting the lines is not a quantity.
+  assert.deepEqual(lines([[800, [['1', 150], ['Collier', 300]]], [860, [['2', 150], ['Robinet', 300]]], [920, [['3', 150], ['Siphon', 300]]]]), []);
+  assert.deepEqual(lines([[800, [['Collier', 300]]], [840, [['4', 300], ['x', 340], ['8,250', 600], ['33,000', 1700]]], [900, [['Robinet', 300]]], [940, [['12', 300], ['x', 340], ['41,000', 600], ['492,000', 1700]]]]), [['Collier', 4_000, 8_250, 33_000], ['Robinet', 12_000, 41_000, 492_000]]);
+});
+test('a date whose slashes were read as ones is kept only when a single day fits', () => {
+  const date = (text: string) => readPage(tilted([[300, [['Date', 1200], [text, 1400]]], [900, [['Collier', 200], ['8,250', 1700]]], [960, [['Robinet', 200], ['41,000', 1700]]]])).date;
+  assert.deepEqual([date('51312026'), date('14/0712026'), date('99999999')], ['2026-03-05', '2026-07-14', null]);
+});
+test('rows that did not become lines are kept as text, ready to be added', () => {
+  const r = readPage(tilted([[300, [['Livré', 200], ['joint', 320], ['12,500', 700]]], [900, [['Merci', 200], ['beaucoup', 400]]]]));
+  assert.deepEqual([r.lines, r.rest?.map(x => [x.text, x.label, x.amount])], [[], [['Livré joint 12,500', 'Livré joint', 12_500], ['Merci beaucoup', 'Merci beaucoup', null]]]);
+});
 test('a letter with figures here and there gives no lines', () => {
   assert.deepEqual(readPage(tilted([[300, [['Remise de', 200], ['5,00', 500]]], [900, [['Livraison le', 200], ['12.30', 1400]]]])).lines, []);
 });

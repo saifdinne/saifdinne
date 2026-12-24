@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { after, before, test, type TestContext } from 'node:test';
 import { chromium, type Browser } from 'playwright';
 import { folder, freePort, start } from '../server.ts';
-import { delivery, ownQuote, photograph, supplierQuote, type Paper } from './papers.ts';
+import { delivery, letter, ownQuote, photograph, supplierQuote, type Paper } from './papers.ts';
 
 let browser: Browser;
 before(async () => { browser = await chromium.launch(); });
@@ -176,5 +176,22 @@ test('an invoice whose total differs is accepted only with a reason, and the deb
   await page.locator('.notice.good').getByText(/Entré en stock : BR-/).waitFor();
   await server.post('/login', account);
   assert.equal((await server.get('/suppliers') as { balance: number }[])[0]!.balance, 704_480);
+  assert.deepEqual(errors, []);
+});
+
+test('when no table is recognised, the text that was read becomes lines with one tap', async t => {
+  const { page, errors } = await shop(t, { width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Photographier un document' }).waitFor();
+  await page.locator('input[type=file]').setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: await photograph(browser, letter) });
+  await page.getByText(/Texte lu, hors des lignes/).waitFor({ timeout: 90_000 });
+  await page.getByRole('button', { name: /^Ajouter aux lignes : Un joint torique/ }).click();
+  await page.getByRole('button', { name: /^Ajouter aux lignes : Collier/ }).click();
+  const line = page.getByRole('group', { name: 'Ligne 1' });
+  assert.match(await line.getByLabel('Nom sur le papier').inputValue(), /^Un joint torique/);
+  assert.equal(await page.getByRole('button', { name: /^Ajouter aux lignes : Un joint/ }).count(), 0);
+  await line.getByLabel('Quantité', { exact: true }).fill('5');
+  await line.getByLabel(/^Prix net/).click();
+  assert.equal(await line.getByLabel(/^Prix net/).inputValue(), '2,500');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/texte.png`, fullPage: true });
   assert.deepEqual(errors, []);
 });
