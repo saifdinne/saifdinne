@@ -58,8 +58,22 @@ export function Pos({ banner }: { banner: boolean }) {
   const byId = useMemo(() => new Map(products?.map(p => [p.id, p])), [products]);
   const results = useMemo(() => (products ? searchProducts(products, q) : []), [products, q]);
   const pro = customer?.kind === 'pro';
-  const priceOf = (l: CartLine) => { const p = l.productId ? byId.get(l.productId) : null; return l.price ?? (p ? listPrice(p, l.unitId, pro) : 0); };
+  const listOf = (l: CartLine) => { const p = l.productId ? byId.get(l.productId) : null; return p ? listPrice(p, l.unitId, pro) : 0; };
+  const priceOf = (l: CartLine) => l.price ?? listOf(l);
   const total = cart.reduce((a, l) => a + lineTotal(l.qty ?? 0, priceOf(l)), 0);
+
+  // A price changed on another device while its article is in the basket: the line follows, and the seller is told.
+  const seen = useRef(byId);
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = byId;
+    for (const l of cart) {
+      const old = l.productId && before.get(l.productId), p = l.productId && byId.get(l.productId);
+      if (!old || !p) continue;
+      const was = listPrice(old, l.unitId, pro), is = listPrice(p, l.unitId, pro);
+      if (was !== is) toast(`Le prix de « ${p.name} » a changé : ${dt(was)} → ${dt(is)}`, true);
+    }
+  }, [byId]);
 
   const add = (p: Product, unitId: number | null = null) => {
     if (!listPrice(p, unitId, pro) && !can('sales.discount')) return toast(`« ${p.name} » n'a pas encore de prix de vente.`, true);
@@ -105,7 +119,7 @@ export function Pos({ banner }: { banner: boolean }) {
 
   if (!products) return <Loading error={error} />;
 
-  const saleLines = () => cart.map(l => ({ productId: l.productId, unitId: l.unitId, label: l.label, qty: l.qty!, unitPrice: priceOf(l), locationId: l.locationId ?? null }));
+  const saleLines = () => cart.map(l => ({ productId: l.productId, unitId: l.unitId, label: l.label, qty: l.qty!, unitPrice: priceOf(l), listPrice: l.productId ? listOf(l) : undefined, locationId: l.locationId ?? null }));
   const paperLines = () => cart.map(l => { const p = l.productId ? byId.get(l.productId) : null; return { label: l.label, sku: p?.sku, unit_name: p ? p.units.find(u => u.id === l.unitId)?.name ?? p.baseUnit : 'pièce', qty: l.qty, unit_price: priceOf(l), vat_rate: p?.vatRate ?? settings.vatRate, total: lineTotal(l.qty!, priceOf(l)) }; });
 
   const finish = async (sale: SaleInput, grand: number, change: number) => {

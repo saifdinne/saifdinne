@@ -54,9 +54,16 @@ export const refresh = () => { version++; emit(); };
 export const useOnline = () => useSyncExternalStore(subscribe, () => online);
 const useVersion = () => useSyncExternalStore(subscribe, () => version);
 
+/** Refusals because of a price, a credit limit or a till changed on another device. */
+const STALE = ['price_changed', 'discount', 'no_price', 'credit_limit', 'no_cash_session'];
+
 export const fetchMe = () => request('GET', '/me') as Promise<Me>;
 export async function post<T = Row>(path: string, body: unknown = {}, wait?: number): Promise<T> {
-  const data = await request('POST', path, body, undefined, wait);
+  const data = await request('POST', path, body, undefined, wait).catch(e => {
+    // The server knows something that this screen does not, such as a new price: load it, so that trying again can work.
+    if (e instanceof ApiError && STALE.includes(e.code)) refresh();
+    throw e;
+  });
   refresh();
   return data;
 }
@@ -113,7 +120,7 @@ async function loadProducts() {
   emit();
 }
 /** Several screens ask at once: they share a request, and a change made meanwhile triggers one more. */
-function syncProducts() {
+export function syncProducts() {
   if (loading) { again = true; return; }
   loading = loadProducts().finally(() => { loading = null; if (again) { again = false; syncProducts(); } });
 }

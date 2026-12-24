@@ -173,7 +173,7 @@ export function buildApp(db: Db, opts: { dist?: string; backups?: Backups; /** F
   post('/customers/pay', z.object({ id: opId, customerId: id, method, amount: paid, reference: text, dueDate }), (ctx, b) => money.customerPayment(ctx, b));
   post('/sales', z.object({
     id: opId, docType: z.enum(['ticket', 'invoice']), customerId: id.nullable().default(null), project: text, offline: z.boolean().default(false), madeAgo: z.number().int().min(0).max(1e12).optional(), draftId: id.nullable().optional(),
-    lines: z.array(z.object({ productId: id.nullable(), unitId: id.nullable().default(null), label: z.string().max(200).optional(), qty, unitPrice: amount, locationId: id.nullable().optional() })).min(1).max(300),
+    lines: z.array(z.object({ productId: id.nullable(), unitId: id.nullable().default(null), label: z.string().max(200).optional(), qty, unitPrice: amount, listPrice: amount.optional(), locationId: id.nullable().optional() })).min(1).max(300),
     payments: z.array(z.object({ method, amount: paid, reference: text, dueDate })).max(10),
   }), (ctx, b) => sales.createSale(ctx, b));
   get('/sales', (ctx, r) => { need(ctx, 'sales.sell'); return sales.listSales(ctx, day.parse(r.query.from ?? today()), day.parse(r.query.to ?? today()), String(r.query.q ?? '').slice(0, 100)); });

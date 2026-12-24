@@ -318,6 +318,31 @@ test('a label shows the price of the unit that its code sells, and a shared code
   assert.deepEqual(errors, []);
 });
 
+test('a price changed on another device reaches the open counter, even between the last look and the payment', async t => {
+  const { page, server, errors } = await shop(t);
+  const [hammer] = await server.get('/products');
+  await page.getByText('Stock épuisé').waitFor();
+  const price = (v: number) => server.post('/products', { ...hammer, price: v });
+  await page.keyboard.type('6191234567890');
+  await page.keyboard.press('Enter');
+  await page.locator('.cart-total').getByText('18,500').waitFor();
+  await price(10_000);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus'))); // coming back to the window
+  await page.getByText('a changé').waitFor();
+  await page.locator('.cart-total').getByText('10,000').waitFor();
+
+  await price(12_000); // and again just before the customer pays
+  await page.keyboard.press('F9');
+  await page.getByRole('button', { name: 'Valider le paiement' }).click();
+  await page.getByText('Vérifiez le panier').waitFor();
+  assert.equal((await sales(server)).length, 0);
+  await page.getByRole('dialog').locator('.due').getByText('12,000').waitFor();
+  await page.getByRole('button', { name: 'Valider le paiement' }).click();
+  await page.getByRole('heading', { name: 'Vente enregistrée' }).waitFor();
+  assert.deepEqual((await sales(server)).map(s => s.total), [12_000]);
+  assert.deepEqual(errors, []);
+});
+
 test('an employee receives too much, the administrator approves; then a return shows where to put the goods', async t => {
   const { page, server, port, errors } = await shop(t);
   await server.post('/users', { name: 'Vendeur', username: 'vendeur', password: 'motdepasse', roleId: 2, active: true });
