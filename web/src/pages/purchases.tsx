@@ -6,6 +6,7 @@ import type { Permission } from '../../../shared/permissions.ts';
 import { post, uid, useApi, useProducts, type Product, type Row } from '../api.ts';
 import { LEDGER } from '../print.tsx';
 import { Badge, date, dateTime, dt, Empty, Field, FormModal, Loading, Loc, LocationPicker, METHODS, Modal, Num, Page, ProductPicker, qt, qu, Tabs, useAction, useSession } from '../ui.tsx';
+import { Correct, type Fix } from './correct.tsx';
 import { PaymentForm } from './customers.tsx';
 import { DocumentList, PhotoButton } from './documents.tsx';
 
@@ -144,12 +145,15 @@ export function SupplierForm({ supplier, onClose, onSaved }: { supplier: Row; on
   </FormModal>;
 }
 function SupplierView({ supplier: s, onClose }: { supplier: Row; onClose: () => void }) {
+  const { can } = useSession();
   const { data } = useApi(`/suppliers/${s.id}`);
+  const [fix, setFix] = useState<Fix | null>(null);
   const [act, setAct] = useState<'pay' | 'return' | null>(null);
+  if (fix) return <Correct {...fix} onClose={() => setFix(null)} />;
   if (act === 'pay') return <PaymentForm title={`Payer ${s.name}`} max={s.balance > 0 ? s.balance : undefined} path="/suppliers/pay" tillOption extra={{ supplierId: s.id }} onClose={() => setAct(null)} />;
   if (act === 'return') return <SupplierReturn supplier={s} onClose={() => setAct(null)} />;
   return <Modal size="large" title={s.name} onClose={onClose}><div className="due"><span>Nous lui devons</span><b>{dt(s.balance)}</b></div>
-    {!data ? <Loading /> : <div className="scroll"><table><tbody>{data.entries.map((e: Row) => <tr key={e.id}><td>{LEDGER[e.type]} {e.ref}<span className="sub">{date(e.at)}{e.type === 'payment' ? `, ${METHODS[e.note] ?? ''}` : e.note && `, ${e.note}`}</span></td><td className={`r ${e.amount < 0 ? 'good' : ''}`}>{dt(e.amount)}</td></tr>)}</tbody></table>{!data.entries.length && <Empty title="Aucune opération" />}</div>}
+    {!data ? <Loading /> : <div className="scroll"><table><tbody>{data.entries.map((e: Row) => <tr key={e.id}><td>{LEDGER[e.type]} {e.type !== 'correction' && e.ref}<span className="sub">{date(e.at)}{e.type === 'payment' ? `, ${METHODS[e.note] ?? ''}` : e.note && `, ${e.note}`}</span></td><td className={`r ${e.amount < 0 ? 'good' : ''}`}>{dt(e.amount)}</td>{can('admin') && <td className="r">{e.current > 0 && <button onClick={() => setFix({ kind: 'entry', target: e.id, label: `${LEDGER[e.type]} du ${date(e.at)}`, current: e.current, hint: e.type === 'purchase' ? 'Corrige seulement la dette. Le stock et le coût des articles ne changent pas.' : undefined })}>Corriger</button>}</td>}</tr>)}</tbody></table>{!data.entries.length && <Empty title="Aucune opération" />}</div>}
     <footer><button onClick={() => setAct('return')}>Retourner un article</button><button className="primary" onClick={() => setAct('pay')}>Enregistrer un paiement</button></footer></Modal>;
 }
 function SupplierReturn({ supplier, onClose }: { supplier: Row; onClose: () => void }) {

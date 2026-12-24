@@ -7,6 +7,7 @@ import { ScanButton } from '../scan.tsx';
 import { codeOwners, readCode, searchProducts, sharedCode, withSharedCodes } from '../search.ts';
 import { listPrice } from '../price.ts';
 import { Badge, date, dateTime, dt, Empty, Field, FormModal, Loading, Loc, LocationPicker, Num, Page, qt, qu, useAction, useSession } from '../ui.tsx';
+import { Correct } from './correct.tsx';
 
 export function Products() {
   const { can } = useSession();
@@ -55,6 +56,7 @@ export function ProductPage() {
   const p = products?.find(x => x.id === Number(id));
   const [f, setF] = useState<Form | null>(null);
   const [tags, setTags] = useState(false);
+  const [fix, setFix] = useState(false);
   const { run, busy } = useAction();
   const navigate = useNavigate();
   useEffect(() => {
@@ -74,7 +76,7 @@ export function ProductPage() {
   });
   return <Page title={isNew ? 'Nouvel article' : p!.name} actions={!isNew && <><Link className="button" to={`/plan?article=${p!.id}`}>Voir sur le plan</Link><button onClick={() => setTags(true)}>Imprimer des étiquettes</button></>}>
     {!isNew && <div className="stats"><div><span>Stock total</span><b className={p!.qty < 0 ? 'bad' : ''}>{qu(p!.qty, p!.baseUnit)}</b></div><div><span>Emplacements</span>{p!.stock.length ? p!.stock.map(s => <div key={s.locationId}><Loc code={s.code} /> {qt(s.qty)}</div>) : <b>Aucun</b>}</div>
-      {p!.avgCost !== undefined && <><div><span>Coût moyen HT</span><b>{p!.avgCost ? dt(Math.round(p!.avgCost / 1000)) : 'Inconnu'}</b></div><div><span>Marge HT par {p!.baseUnit}</span><b>{margin != null ? `${dt(Math.round(margin))}` : 'Inconnue'}</b></div></>}</div>}
+      {p!.avgCost !== undefined && <><div><span>Coût moyen HT</span><b>{p!.avgCost ? dt(Math.round(p!.avgCost / 1000)) : 'Inconnu'}</b>{can('admin') && <button className="link" onClick={() => setFix(true)}>Corriger</button>}</div><div><span>Marge HT par {p!.baseUnit}</span><b>{margin != null ? `${dt(Math.round(margin))}` : 'Inconnue'}</b></div></>}</div>}
     <form onSubmit={e => { e.preventDefault(); save(); }}><fieldset disabled={!write} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <div className="cols">
         <section className="sheet"><header><h2>Fiche</h2></header><div className="body grid">
@@ -107,6 +109,7 @@ export function ProductPage() {
       {history.purchases.length > 0 && <section className="sheet"><header><h2>Derniers achats</h2></header><table><tbody>{history.purchases.map((m: Row, i: number) => <tr key={i}><td>{m.supplier}<span className="sub">{date(m.at)}, {m.number}</span></td><td className="r">{qu(m.qty, m.unit_name)}</td><td className="r">{dt(m.unit_cost)} HT</td></tr>)}</tbody></table></section>}
       <section className="sheet"><header><h2>Historique des prix</h2></header>{history.prices.length ? <table><tbody>{history.prices.map((h: Row) => <tr key={h.id}><td>{FIELD[h.field] ?? h.field.replace('price:', 'Prix ')}<span className="sub">{date(h.at)}, {h.user}</span></td><td className="r">{h.old_value != null && `${dt(h.old_value)} → `}{h.new_value != null ? dt(h.new_value) : 'retiré'}</td></tr>)}</tbody></table> : <div className="body sub">Aucun changement.</div>}</section>
     </div></>}
+    {fix && <Correct kind="cost" target={p!.id} label={`Coût moyen HT par ${p!.baseUnit}`} current={Math.round((p!.avgCost ?? 0) / 1000)} hint="Les ventes déjà faites gardent leur coût." onClose={() => setFix(false)} />}
     {tags && <TagForm product={p!} products={products} onClose={() => setTags(false)} onPrint={(unitId, n) => { setTags(false); print(<ProductTags product={p!} unitId={unitId} copies={n} />, 'label'); }} />}
   </Page>;
 }

@@ -1,4 +1,5 @@
-import { audit, can, fail, need, now, once, settings, when, type Ctx } from './db.ts';
+import { audit, can, fail, need, now, once, settings, when, type Ctx, type Row } from './db.ts';
+import { withCurrent } from './corrections.ts';
 import { ledger } from './purchases.ts';
 import { formatMoney } from '../shared/units.ts';
 
@@ -93,7 +94,7 @@ export function customerDetail(ctx: Ctx, id: number) {
   let running = 0;
   const entries = ctx.db.all('SELECT id, at, type, amount, ref, note FROM ledger WHERE customer_id = ? ORDER BY id', id).map(e => ({ ...e, balance: (running += e.amount) }));
   return {
-    entries: entries.reverse(),
+    entries: withCurrent<Row>(entries).reverse(),
     sales: ctx.db.all('SELECT id, number, at, total, credit, project FROM sales WHERE customer_id = ? ORDER BY at DESC LIMIT 100', id),
     projects: ctx.db.all(`SELECT project, COUNT(*) AS n, SUM(total) AS total FROM sales WHERE customer_id = ? AND project <> '' GROUP BY project ORDER BY MAX(at) DESC`, id),
   };

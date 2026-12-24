@@ -343,6 +343,24 @@ test('a price changed on another device reaches the open counter, even between t
   assert.deepEqual(errors, []);
 });
 
+test('the administrator corrects a payment typed ten times too high', async t => {
+  const { page, server, port, errors } = await shop(t);
+  await server.post('/customers', { name: 'Client Test', kind: 'individual', opening: 900_000 });
+  await server.post('/customers/pay', { id: 'paiement-1', customerId: 1, method: 'cash', amount: 500_000 });
+  await page.goto(`http://localhost:${port}/clients/1`);
+  await page.getByRole('row', { name: /Paiement/ }).getByRole('button', { name: 'Corriger' }).click();
+  await page.getByLabel('Montant juste').fill('50');
+  await page.getByLabel('Motif').fill('Zéro en trop');
+  await page.getByRole('button', { name: 'Enregistrer la correction' }).click();
+  await page.getByRole('row', { name: /Correction.*Zéro en trop/ }).waitFor();
+  await page.locator('.stats').getByText('850,000').waitFor();
+  await page.goto(`http://localhost:${port}/caisse`);
+  await page.getByRole('row', { name: /Correction.*-450,000/ }).waitFor();
+  await page.goto(`http://localhost:${port}/reglages?onglet=journal`);
+  await page.getByText(/500,000.*50,000.*Motif : Zéro en trop/).waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('an employee receives too much, the administrator approves; then a return shows where to put the goods', async t => {
   const { page, server, port, errors } = await shop(t);
   await server.post('/users', { name: 'Vendeur', username: 'vendeur', password: 'motdepasse', roleId: 2, active: true });

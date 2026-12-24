@@ -1,3 +1,4 @@
+import { withCurrent } from './corrections.ts';
 import { checkNumber, learnReceipt } from './invoices.ts';
 import { formatMoney, formatQtyUnit, toBase, withVat } from '../shared/units.ts';
 import { audit, can, fail, need, nextNumber, now, once, settings, when, type Ctx } from './db.ts';
@@ -43,7 +44,7 @@ export function listSuppliers(ctx: Ctx) {
 export function supplierDetail(ctx: Ctx, id: number) {
   if (!can(ctx, 'finance.view')) need(ctx, 'suppliers.write');
   return {
-    entries: ctx.db.all('SELECT l.*, u.name AS user FROM ledger l LEFT JOIN users u ON u.id = l.user_id WHERE supplier_id = ? ORDER BY l.id DESC LIMIT 200', id),
+    entries: withCurrent(ctx.db.all('SELECT l.*, u.name AS user FROM ledger l LEFT JOIN users u ON u.id = l.user_id WHERE supplier_id = ? ORDER BY l.id DESC LIMIT 200', id)),
     receipts: ctx.db.all('SELECT id, number, doc_number, at, total FROM receipts WHERE supplier_id = ? ORDER BY id DESC LIMIT 100', id),
   };
 }

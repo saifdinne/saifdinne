@@ -10,6 +10,7 @@ import { formatQty } from '../shared/units.ts';
 import * as auth from './auth.ts';
 import type { Backups } from './backup.ts';
 import * as catalog from './catalog.ts';
+import { correct, listSpending } from './corrections.ts';
 import { Documents, type Reader } from './documents.ts';
 import { AppError, audit, need, now, settings, today, type Ctx, type Db } from './db.ts';
 import { addresses } from './https.ts';
@@ -194,6 +195,8 @@ export function buildApp(db: Db, opts: { dist?: string; backups?: Backups; /** F
   post('/cash/open', z.object({ opening: amount }), (ctx, b) => money.openCash(ctx, b.opening));
   post('/cash/close', z.object({ counted: amount, note: text }), (ctx, b) => money.closeCash(ctx, b.counted, b.note));
   post('/expenses', z.object({ id: opId, category: name, amount: paid, note: text, fromTill: z.boolean() }), (ctx, b) => money.addExpense(ctx, b));
+  get('/spending', (ctx, r) => listSpending(ctx, day.parse(r.query.from), day.parse(r.query.to)));
+  post('/corrections', z.object({ id: opId, kind: z.enum(['entry', 'expense', 'withdrawal', 'cost']), target: id, amount, reason: z.string().trim().min(3, 'Indiquez le motif de la correction.').max(300) }), (ctx, b) => correct(ctx, b));
   get('/payments/pending', ctx => money.pendingPayments(ctx));
   post('/payments/:id/settle', z.object({ ok: z.boolean() }), (ctx, b, p) => money.settlePayment(ctx, num(p.id), b.ok));
   get('/home', ctx => ({ ...reports.home(ctx), backupProblems: ctx.user.permissions.has('admin') ? opts.backups?.status.problems ?? [] : [] }));

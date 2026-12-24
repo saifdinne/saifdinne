@@ -43,11 +43,11 @@ export function Statement({ customer, entries, shop }: { customer: Row; entries:
   return <>
     <div className="split"><div><Shop shop={shop} /></div><div style={{ textAlign: 'right' }}><div className="big">Relevé de compte</div><div>{date(new Date().toISOString())}</div></div></div>
     <p style={{ margin: '18px 0' }}><b>{customer.name}</b></p>
-    <table><thead><tr><th>Date</th><th>Opération</th><th className="r">Montant</th><th className="r">Solde</th></tr></thead><tbody>{[...entries].reverse().map(e => <tr key={e.id}><td>{date(e.at)}</td><td>{LEDGER[e.type]} {e.ref}</td><td className="r">{dt(e.amount, false)}</td><td className="r">{dt(e.balance, false)}</td></tr>)}</tbody></table>
+    <table><thead><tr><th>Date</th><th>Opération</th><th className="r">Montant</th><th className="r">Solde</th></tr></thead><tbody>{[...entries].reverse().map(e => <tr key={e.id}><td>{date(e.at)}</td><td>{LEDGER[e.type]} {e.type !== 'correction' && e.ref}</td><td className="r">{dt(e.amount, false)}</td><td className="r">{dt(e.balance, false)}</td></tr>)}</tbody></table>
     <p className="split big"><span>Reste à payer</span><span>{dt(customer.balance)}</span></p>
   </>;
 }
-export const LEDGER: Record<string, string> = { opening: 'Solde de départ', sale: 'Vente à crédit', payment: 'Paiement', return: 'Retour', bounced: 'Impayé', purchase: 'Réception' };
+export const LEDGER: Record<string, string> = { opening: 'Solde de départ', sale: 'Vente à crédit', payment: 'Paiement', return: 'Retour', bounced: 'Impayé', purchase: 'Réception', correction: 'Correction' };
 
 export function Barcode({ code }: { code: string }) {
   const ref = useRef<SVGSVGElement>(null);
