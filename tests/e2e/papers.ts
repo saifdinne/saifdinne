@@ -1,4 +1,8 @@
+import { readFileSync } from 'node:fs';
 import type { Browser } from 'playwright';
+
+/** The papers carry their own font. With the fonts of the machine, each machine would photograph a different paper. */
+const FONT = readFileSync(new URL('../../node_modules/@fontsource-variable/archivo/files/archivo-latin-wght-normal.woff2', import.meta.url)).toString('base64');
 
 /** Invented papers, photographed as in a shop: at an angle, on a table, with a shadow. No real company, price or number. */
 export interface Paper { from: string[]; to: string[]; title: string; head: [string, string][]; columns: [string, number, ('l' | 'r')?][]; rows: string[][]; totals: [string, string][]; end: string }
@@ -24,7 +28,8 @@ export const ownQuote: Paper = {
 };
 
 const html = (p: Paper, look: { turn: string; shadow: boolean }) => `<!doctype html><meta charset="utf-8"><style>
-  body { margin: 0; width: 1080px; height: 1700px; background: linear-gradient(120deg, #7a5530, #a67c4d 40%, #6d4a28); overflow: hidden; font: 15px Arial, 'Liberation Sans', sans-serif; perspective: 2600px; }
+  @font-face { font-family: Paper; font-weight: 100 900; src: url(data:font/woff2;base64,${FONT}); }
+  body { margin: 0; width: 1080px; height: 1700px; background: linear-gradient(120deg, #7a5530, #a67c4d 40%, #6d4a28); overflow: hidden; font: 15px Paper, sans-serif; perspective: 2600px; }
   .p { position: absolute; left: 70px; top: 150px; width: 860px; height: 1240px; padding: 40px; background: #f4f4f2; transform: ${look.turn}; box-sizing: content-box; }
   .top { display: flex; justify-content: space-between; } .h { display: flex; gap: 40px; margin: 26px 0; } .h div { text-align: left; } .h b { display: block; border: 1px solid #333; padding: 4px 12px; margin-bottom: 6px; }
   table { border-collapse: collapse; width: 100%; } th { border: 1px solid #333; padding: 6px; font-size: 14px; } td { padding: 5px 6px; text-align: right; } .l { text-align: left; }
@@ -36,5 +41,5 @@ const html = (p: Paper, look: { turn: string; shadow: boolean }) => `<!doctype h
 
 export async function photograph(browser: Browser, paper: Paper, look = { turn: 'rotate(1.6deg) rotateX(9deg) rotateY(-4deg)', shadow: true }) {
   const page = await browser.newPage({ viewport: { width: 1080, height: 1700 } });
-  try { await page.setContent(html(paper, look)); return await page.screenshot({ type: 'jpeg', quality: 80 }); } finally { await page.close(); }
+  try { await page.setContent(html(paper, look)); await page.evaluate(() => document.fonts.ready); return await page.screenshot({ type: 'jpeg', quality: 80 }); } finally { await page.close(); }
 }
