@@ -174,6 +174,9 @@ function Editor({ data, reload, products, suppliers }: { data: DocumentDetail; r
   const line = (i: number, x: Partial<DocLine>) => {
     if ('unitId' in x || 'productId' in x) x = { ...x, delivered: null, countedFactor: null };
     if ('delivered' in x) x.countedFactor = x.delivered == null ? null : pack(d.lines[i]!);
+    const now = { ...d.lines[i]!, ...x };
+    // Some papers give only an amount. Once the quantity is known, it gives the price of one.
+    if (x.qty && now.price == null && now.amount != null) x = { ...x, price: Math.round((now.amount * 1000) / x.qty) };
     edit({ lines: d.lines.map((l, j) => (j === i ? { ...l, ...x } : l)) });
   };
   useEffect(() => { if (!dirty || busy || saveError) return; const t = setTimeout(() => { save(latest.current).catch(e => toast((e as Error).message, true)); }, 900); return () => clearTimeout(t); }, [d, dirty, busy, saveError]);
