@@ -1,3 +1,4 @@
+import { checkNumber, learnReceipt } from './invoices.ts';
 import { formatMoney, formatQtyUnit, toBase, withVat } from '../shared/units.ts';
 import { audit, can, fail, need, nextNumber, now, once, settings, when, type Ctx } from './db.ts';
 import { move, place, stockAt, totalStock } from './stock.ts';
@@ -86,7 +87,9 @@ export interface ReceiveInput {
   id: string; supplierId: number; orderId: number | null; docNumber: string; extraCost: number;
   /** Stamp duty of the supplier's invoice: owed, but not part of the cost of the goods. */
   stamp?: number;
-  lines: { productId: number; unitId: number | null; orderLineId?: number | null; qty: number; /** Null: the price of the order. */ unitCost: number | null; locationId: number; /** Rate printed on the document. Without it, the rate of the article. */ vatRate?: number | null }[];
+  /** Internal only. The public receipt endpoint never accepts computed amounts. */
+  review?: string[];
+  lines: { productId: number; unitId: number | null; orderLineId?: number | null; qty: number; /** Null: the price of the order. */ unitCost: number | null; locationId: number; /** Rate printed on the document. Without it, the rate of the article. */ vatRate?: number | null; reviewed?: { net: number; gross: number; factor: number } }[];
 }
 interface Received { id: number | null; number: string | null; total: number | null; pending: boolean; reasons: string[] }
 
@@ -96,9 +99,7 @@ function checkReceipt(ctx: Ctx, input: ReceiveInput, statuses: string[], pending
   if (!input.lines.length) fail('Ajoutez au moins un article.');
   if (!db.get('SELECT 1 FROM suppliers WHERE id = ? AND active = 1', input.supplierId)) fail("Ce fournisseur n'est pas autorisé.");
   const doc = input.docNumber.trim() || null;
-  if (doc && (db.get('SELECT 1 FROM receipts WHERE supplier_id = ? AND doc_number = ?', input.supplierId, doc)
-    || db.get(`SELECT 1 FROM pending_receipts WHERE supplier_id = ? AND doc_number = ? AND status = 'pending' AND id <> ?`, input.supplierId, doc, pendingId)))
-    fail(`Le document ${doc} de ce fournisseur est déjà enregistré.`, 'duplicate', 409);
+  if (doc) checkNumber(db, input.supplierId, doc, pendingId);
   if (input.orderId) {
     const o = db.get('SELECT * FROM purchase_orders WHERE id = ?', input.orderId);
     if (!o || o.supplier_id !== input.supplierId || !statuses.includes(o.status)) fail("Cette commande n'est pas approuvée ou est déjà terminée. Rechargez la liste des commandes.", 'done', 409);
@@ -107,9 +108,11 @@ function checkReceipt(ctx: Ctx, input: ReceiveInput, statuses: string[], pending
     const ol = l.orderLineId ? db.get('SELECT * FROM purchase_order_lines WHERE id = ? AND order_id = ? AND product_id = ?', l.orderLineId, input.orderId, l.productId) ?? fail('Ligne de commande introuvable.') : null;
     const { product, ...unit } = unitOf(ctx, l.productId, l.unitId);
     const u = ol ? { name: ol.unit_name as string, factor: ol.factor as number } : unit;
+    if (l.reviewed && (l.reviewed.factor !== unit.factor || unit.factor !== u.factor))
+      fail('Le conditionnement a changé. Refusez puis recomptez la livraison.', 'changed', 409);
     place(ctx, l.locationId);
     const unitCost: number = l.unitCost ?? ol?.unit_cost ?? fail("Votre rôle ne voit pas les prix d'achat : réceptionnez à partir d'une commande.", 'forbidden', 403);
-    return { ...l, name: product.name as string, ol, u, unitCost, base: toBase(l.qty, u.factor), ht: Math.round((l.qty * unitCost) / 1000) };
+    return { ...l, name: product.name as string, ol, u, unitCost, base: toBase(l.qty, u.factor), ht: l.reviewed?.net ?? Math.round((l.qty * unitCost) / 1000) };
   });
   if (lines.some(l => l.base <= 0)) fail('Les quantités doivent être supérieures à zéro.');
   return { doc, lines };
@@ -141,7 +144,7 @@ export function receive(ctx: Ctx, input: ReceiveInput): Received {
     // A price that the person cannot see is not taken from the form either.
     if (!seesOrderPrices(ctx)) input = { ...input, lines: input.lines.map(l => ({ ...l, unitCost: null })) };
     const { doc, lines } = checkReceipt(ctx, input, ['approved', 'partial']);
-    const reasons = differences(ctx, input, lines);
+    const reasons = [...(input.review ?? []), ...differences(ctx, input, lines)];
     if (reasons.length && !can(ctx, 'purchases.approve')) {
       const id = ctx.db.insert('INSERT INTO pending_receipts (at, user_id, supplier_id, order_id, doc_number, input, reasons) VALUES (?,?,?,?,?,?,?)',
         now(), ctx.user.id, input.supplierId, input.orderId, doc, JSON.stringify(input), JSON.stringify(reasons));
@@ -157,7 +160,7 @@ function record(ctx: Ctx, input: ReceiveInput, doc: string | null, lines: Return
   const { db } = ctx;
   const goods = lines.reduce((a, l) => a + l.ht, 0);
   const vat = (id: number) => db.get('SELECT vat_rate FROM products WHERE id = ?', id)!.vat_rate as number;
-  const total = lines.reduce((a, l) => a + withVat(l.ht, l.vatRate ?? vat(l.productId)), 0) + input.extraCost + (input.stamp ?? 0);
+  const total = lines.reduce((a, l) => a + (l.reviewed?.gross ?? withVat(l.ht, l.vatRate ?? vat(l.productId))), 0) + input.extraCost + (input.stamp ?? 0);
   const number = nextNumber(db, 'BR');
   const id = db.insert('INSERT INTO receipts (number, supplier_id, order_id, doc_number, at, extra_cost, total, user_id) VALUES (?,?,?,?,?,?,?,?)',
     number, input.supplierId, input.orderId, doc, now(), input.extraCost, total, userId);
@@ -206,7 +209,9 @@ export function decideReceipt(ctx: Ctx, id: number, approve: boolean) {
       const input = JSON.parse(p.input) as ReceiveInput;
       // Another delivery may have completed the order since.
       const { doc, lines } = checkReceipt(ctx, input, ['approved', 'partial', 'received'], id);
-      receipt = record(ctx, input, doc, lines, p.user_id, differences(ctx, input, lines));
+      receipt = record(ctx, input, doc, lines, p.user_id, [...(input.review ?? []), ...differences(ctx, input, lines)]);
+      const paper = ctx.db.get(`SELECT draft FROM documents WHERE status='done' AND result ->> '$.pendingId' = ?`, id);
+      if (paper) learnReceipt(ctx.db, JSON.parse(paper.draft), ctx.user.id);
     }
     ctx.db.run('UPDATE pending_receipts SET status=?, decided_by=?, decided_at=?, receipt_id=? WHERE id=?', approve ? 'approved' : 'rejected', ctx.user.id, now(), receipt?.id ?? null, id);
     if (!approve) audit(ctx, 'reject', 'receipt', id, { flags: JSON.parse(p.reasons) });

@@ -144,7 +144,7 @@ export function buildApp(db: Db, opts: { dist?: string; backups?: Backups; /** F
     kind: z.enum(DOC_KINDS).nullable(), own: z.boolean().nullable(), supplierId: ref, customerId: ref, number: z.string().trim().max(60), date: dueDate, ttc: z.boolean(), orderId: ref, receiptId: ref,
     totals: z.object({ ht: maybe, vat: maybe, stamp: maybe, ttc: maybe }),
     lines: z.array(z.object({ ref: z.string().trim().max(60), label: z.string().trim().max(200), qty: maybe, price: maybe, amount: maybe, vat: z.number().int().min(0).max(100).nullable(), page: ref, box,
-      productId: ref, unitId: ref, delivered: maybe, locationId: ref, skip: z.boolean() })).max(300),
+      productId: ref, unitId: ref, countedFactor: amount.nullable().optional(), delivered: maybe, locationId: ref, skip: z.boolean() })).max(300),
   });
   get('/documents', ctx => documents.list(ctx));
   get('/documents/:id', (ctx, r) => documents.detail(ctx, num(r.params.id)));
@@ -156,7 +156,7 @@ export function buildApp(db: Db, opts: { dist?: string; backups?: Backups; /** F
   post('/documents/:id/reopen', none, (ctx, _b, p) => documents.reopen(ctx, num(p.id)));
   app.get('/api/documents/photos/:file', async (req, reply) => {
     const file = documents.photo(ctxOf(req), String((req.params as any).file));
-    return reply.header('Content-Type', 'image/jpeg').header('Cache-Control', 'private, max-age=31536000, immutable').send(createReadStream(file));
+    return reply.header('Content-Type', 'image/jpeg').header('Cache-Control', 'private, no-store').send(createReadStream(file));
   });
   app.addHook('onClose', () => documents.close());
   get('/replenishment', ctx => reports.replenishment(ctx));
