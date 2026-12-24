@@ -3,7 +3,7 @@ import type { Tile } from './tiles.ts'
 import type { Laying, Zone } from './viewer.ts'
 
 export interface Choice { ref: string; laying: Laying; joint: number }
-/** Kitchen fittings, as indexes into FRONTS (lower and upper cupboards) and WORKTOPS. */
+/** Fittings of the kitchens and bathrooms, as indexes into FRONTS (lower and upper cupboards) and WORKTOPS. */
 export interface Fittings { bas: number; haut: number; plan: number }
 export interface Design { room: string; sol: Choice | null; mur: Choice | null; mur2: Choice | null; height: number; paint: number; meubles: Fittings | null }
 
@@ -21,7 +21,9 @@ export const WORKTOPS = [
 export interface Model { id: string; name: string; start: [string | null, string | null, string | null]; meubles?: Fittings; noUppers?: true }
 export const SECTIONS: { id: string; name: string; models: Model[] }[] = [
   { id: 'salle-de-bain', name: 'Salle de bain', models: [
-    { id: 'salle-de-bain', name: 'Médina', start: ['EX-01', 'EX-07', 'EX-11'] } ] },
+    { id: 'salle-de-bain-compacte', name: 'Compacte', start: [null, 'EX-07', 'EX-14'], meubles: { bas: 0, haut: 0, plan: 2 }, noUppers: true },
+    { id: 'salle-de-bain-douche', name: 'Douche', start: [null, 'EX-05', 'EX-11'], meubles: { bas: 1, haut: 1, plan: 0 }, noUppers: true },
+    { id: 'salle-de-bain-familiale', name: 'Familiale', start: [null, 'EX-10', 'EX-14'], meubles: { bas: 3, haut: 3, plan: 0 }, noUppers: true } ] },
   { id: 'cuisine', name: 'Cuisine', models: [
     { id: 'cuisine-en-l', name: 'En L', start: [null, 'EX-07', 'EX-14'], meubles: { bas: 0, haut: 0, plan: 0 } },
     { id: 'cuisine-jardin', name: 'Sur jardin', start: [null, 'EX-05', 'EX-11'], meubles: { bas: 1, haut: 1, plan: 1 }, noUppers: true },
@@ -37,6 +39,7 @@ export const SECTIONS: { id: string; name: string; models: Model[] }[] = [
 ]
 export const sectionOf = (room: string) => SECTIONS.find(s => s.models.some(m => m.id === room)) ?? SECTIONS[0]!
 export const modelOf = (room: string) => sectionOf(room).models.find(m => m.id === room) ?? SECTIONS[0]!.models[0]!
+export const colours = (f: Fittings) => ({ bas: FRONTS[f.bas]!.color, haut: FRONTS[f.haut]!.color, plan: WORKTOPS[f.plan]! })
 /** The fittings of a model that take a colour, known before its pictures are loaded. */
 export const partsOf = (room: string): (keyof Fittings)[] => { const m = modelOf(room); return !m.meubles ? [] : m.noUppers ? ['bas', 'plan'] : ['bas', 'haut', 'plan'] }
 export const roomName = (room: string) => { const s = sectionOf(room); return s.models.length > 1 ? `${s.name}, modèle ${modelOf(room).name}` : s.name }

@@ -10,8 +10,8 @@ def day(direction=(.72, -.12, -.62), power=5):
 
 # ================================================================ bathrooms
 
-def salle_de_bain_zen():
-    """Long room, floating oak, a walk-in shower across the end."""
+def salle_de_bain_douche():
+    """Long room, a clay washstand, a walk-in shower across the end."""
     x0, x1, y0, y1, h, s = -1.25, 1.25, -1.6, 2.35, 2.7, 1.35
     floor(x0, x1, y0, y1); niche = R(-.35, .75, 1.15, 1.45)
     wall('y', y1, -1, x0, x1, h, [niche], group='mur2', edge='paint'); wall('y', y0, 1, x0, x1, h, [R(-.03, .83, 0, 2.15)], edge='paint')
@@ -19,38 +19,15 @@ def salle_de_bain_zen():
     door(('y', y0, 1), .4); N, W, E = ('y', y1, -1), ('x', x0, 1), ('x', x1, -1)
     wb(N, -.35, .75, -.12, -.1, 1.15, 1.45, 'oak', 0); wb(N, -.33, .73, -.09, -.08, 1.435, 1.445, 'led', 0); bottles(.3, y1 + .05, 1.15); bottles(-.2, y1 + .05, 1.15, ('concrete', 'white lacquer'))
     ceiling(x0, x1, y0, y1, h, .22, [(-.6, 1.85), (.6, 1.85), (.75, .2), (.75, -.8)], 26)
-    screen(.0, x1, s - .005, s + .005, 2.1); rain_shower(E, 1.95, hand=-.3); box(x0 + .2, x1 - .2, y1 - .1, y1 - .06, 0, .004, 'black metal', 0)
-    vanity(W, -.55, 1.05, 1, z=.48); lit_mirror(W, R(-.45, .95, 1.22, 2.1)); towels(x0 + .26, -.28, .865, 3)
-    vase(x0 + .2, .9, .865, 'concrete', .75, 'olive')
-    toilet_hung(E, .55)
-    bar((x1 - .07, -.75, 1.45), (x1 - .07, -.1, 1.45), .009, 'black metal'); [bar((x1, y, 1.45), (x1 - .07, y, 1.45), .009, 'black metal') for y in (-.72, -.13)]; soft(x1 - .1, x1 - .04, -.62, -.24, .75, 1.46, 'sand cloth', .012)
-    big_leaf(x1 - .32, 1.02, 0, .8, 'concrete', 20)
+    screen(.0, x1, s - .005, s + .005, 2.1, 'brass'); rain_shower(E, 1.95, 'brass', hand=-.3); box(x0 + .2, x1 - .2, y1 - .1, y1 - .06, 0, .004, 'brass', 0)
+    vanity(W, -.55, 1.05, 1, 'fronts low', 'worktop', z=.48, taps='brass'); lit_mirror(W, R(-.45, .95, 1.22, 2.1)); towels(x0 + .26, -.28, .865, 3)
+    vase(x0 + .2, .9, .865, 'ceramic', .75, 'olive')
+    toilet_hung(E, .55, 'brass')
+    bar((x1 - .07, -.75, 1.45), (x1 - .07, -.1, 1.45), .009, 'brass'); [bar((x1, y, 1.45), (x1 - .07, y, 1.45), .009, 'brass') for y in (-.72, -.13)]; soft(x1 - .1, x1 - .04, -.62, -.24, .75, 1.46, 'sand cloth', .012)
+    big_leaf(x1 - .32, 1.02, 0, .8, 'clay', 20)
     soft(-.75, .15, .55, 1.1, 0, .02, 'boucle', .008)
     area((.2, 1.85, 2.66), (.2, 1.85, 0), 1.6, .5, 16, (1, .93, .84)); day()
     return dict(cam=(.12, -1.1, 1.5), yaw=-.02, second='Douche', heights=[1.2, 2.1, 2.7])
-
-
-def salle_de_bain_hotel():
-    """A bath under a tall window, double washstand in walnut, black fittings."""
-    x0, x1, y0, y1, h = -2.1, 2.1, -1.8, 2.0, 2.9
-    floor(x0, x1, y0, y1); win = R(-.2, 1.2, .5, 2.55)
-    shell(x0, x1, y0, y1, h, w=[win], s=[R(.37, 1.23, 0, 2.15)], group=dict(n='mur2')); N, W, E = ('y', y1, -1), ('x', x0, 1), ('x', x1, -1)
-    bay(W, -.2, 1.2, .5, 2.55, 2, light=95); garden_view(W, -.2, 1.2, 6, 4); curtain(W, -.45, .0, .03, 2.8, waves=6); curtain(W, 1.05, 1.5, .03, 2.8, waves=6); bar((x0 + .1, -.55, 2.8), (x0 + .1, 1.6, 2.8), .01, 'black metal')
-    door(('y', y0, 1), .8, m='walnut'); ceiling(x0, x1, y0, y1, h, .4, [(-1.2, 1.7), (-.4, 1.7), (.4, 1.7), (1.2, 1.7)], 34)
-    # Bath
-    with at(-.62, 1.25):
-        loft([(0, 0, 0, .70, .30, 2.8), (0, 0, .05, .74, .33, 2.8), (0, 0, .35, .81, .37, 2.7), (0, 0, .57, .87, .41, 2.6), (0, 0, .58, .865, .405, 2.6), (0, 0, .57, .84, .385, 2.6), (0, 0, .4, .78, .33, 2.6), (0, 0, .16, .62, .24, 2.6), (0, 0, .14, .1, .1, 2)], 'ceramic', n=80)
-        cyl((0, 0, .145), .035, .008, 'black metal'); box(-.2, .12, -.46, .46, .585, .605, 'walnuth', .004); bottles(-.1, .3, .605, ('clay', 'ceramic'))
-    p = (.42, 1.25); bar((*p, 0), (*p, .95), .014, 'black metal'); tube([(*p, .93), (p[0], p[1], .98), (p[0] - .22, p[1], .98), (p[0] - .22, p[1], .93)], .012, 'black metal', smooth=False); bar((p[0], p[1] - .1, .8), (p[0], p[1] + .1, .8), .014, 'black metal')
-    # Washstand
-    vanity(E, -.75, 1.05, 2, 'walnut', 'quartz', .46, .4, .52, drawers=2)
-    lit_mirror(E, R(-.65, .95, 1.22, 2.25)); bottles(x1 - .2, .1, .885, turn=True)
-    for y in (-.72 - .16, 1.05 + .16): pendant(x1 - .24, y, 1.6, h, 'globe', 'bronze', .8)
-    drum(.25, .42 + .25, .17, .45, 'travertine'); towels(.25, .67, .45, 3, w=.28, d=.2)
-    big_leaf(1.65, 1.62, 0, .95, 'graphite'); rug(-1.35, .05, .1, .75, 'plain')
-    for k in range(3): cyl((-1.72 + .0 * k, 1.72 - k * .12, .05 + .03 * k), .04, .1 + .06 * k, 'boucle')
-    toilet_hung(('y', y0, 1), -1.4); art(('y', y0, 1), -.45, 1.55, .6, .8, 3, 'black metal'); day((.7, -.05, -.5), 4.5)
-    return dict(cam=(.28, -1.15, 1.52), yaw=-.02, second='Fond', heights=[1.2, 2.1, 2.9], exposure=0.86)
 
 
 def salle_de_bain_compacte():
@@ -63,11 +40,11 @@ def salle_de_bain_compacte():
     door(('y', y0, 1), -.2, .4, 2.1, 'white lacquer'); bay(N, .2, .7, 1.75, 2.3, 1, 'white lacquer', 32, bar_w=.045)
     # Bath built into the end of the room
     z = .56
-    for q in ((x0, x1, t - .01, t + .06), (x0, x1, y1 - .06, y1), (x0, x0 + .08, t, y1), (x1 - .08, x1, t, y1)): box(*q, z - .03, z, 'ceramic', .008)
+    for q in ((x0, x1, t - .01, t + .06), (x0, x1, y1 - .06, y1), (x0, x0 + .08, t + .06, y1 - .06), (x1 - .08, x1, t + .06, y1 - .06)): box(*q, z - .03, z, 'ceramic', .008)
     loft([(0, 0, .002, .90, .325, 16), (0, 0, -.03, .87, .31, 9), (0, 0, -.25, .82, .28, 6), (0, 0, -.41, .74, .23, 5)], 'ceramic', (0, (t + y1) / 2, z - .004), cap=(False, False)); box(-.8, .8, t + .1, y1 - .1, z - .42, z - .4, 'ceramic', 0)
     box(-.02 - .9, -.12, t + .02, t + .028, z, 2.0, glass(), 0); box(-.125, -.115, t + .015, t + .033, z, 2.0, 'chrome', 0)
     rain_shower(W, 1.12, 'chrome', 2.12, .25)
-    vanity(W, -.32, .56, 1, 'sage', 'ceramic', .42, .44, .44, 'chrome', drawers=2)
+    vanity(W, -.32, .56, 1, 'fronts low', 'worktop', .42, .44, .44, 'chrome', drawers=2)
     lit_mirror(W, pill(.12, 1.18, 2.1, .3), True); toilet_hung(E, .3, 'chrome')
     wb(E, .02, .58, 0, .16, 1.24, 1.265, 'oaky'); vase(x1 - .08, .45, 1.265, 'clay', .5, 'olive'); bottles(x1 - .08, .1, 1.265, ('ceramic', 'sage'), turn=True)
     # Washing machine under a top, by the door
@@ -77,29 +54,26 @@ def salle_de_bain_compacte():
     return dict(cam=(.12, -.92, 1.5), yaw=-.02, pitch=-.2, second='Baignoire', heights=[1.2, 2.1, 2.55])
 
 
-def salle_de_bain_spa():
-    """Today's take on the hammam: one plain arch, a warm bench and light from above."""
-    x0, x1, y0, y1, h = -1.8, 1.8, -1.7, 1.7, 2.8; a0, a1, ay = -1.3, 1.3, 3.5
-    floor(x0, x1, y0, ay); o = arch_points(0, .85, 1.45, .85)
-    wall('y', y1, -1, x0, x1, h, [o], through=(0, .85, 1.45, .85), edge='paint'); wall('x', x0, 1, y0, y1, h, edge='paint'); wall('x', x1, -1, y0, y1, h, edge='paint'); wall('y', y0, 1, x0, x1, h, [R(-.43, .43, 0, 2.15)], edge='paint')
-    wall('y', ay, -1, a0, a1, h, group='mur2', edge='paint'); wall('x', a0, 1, y1 + .2, ay, h, group='mur2', edge='paint'); wall('x', a1, -1, y1 + .2, ay, h, group='mur2', edge='paint')
-    wall('y', ay - .55, -1, a0, a1, .42, thick=.06, group='mur2', edge='quartz'); surfaces.append(dict(axis='z', pos=.45, face=1, u=[a0, a1], z=[ay - .57, ay], group='mur2')); box(a0, a1, ay - .57, ay, .42, .45, tile(), 0)
-    box(a0, a1, ay - .53, ay - .5, .39, .405, 'led', 0); door(('y', y0, 1), 0, m='walnut')
-    ceiling(x0, x1, y0, y1, h, .35, [(-1.3, 1.3), (1.3, 1.3)], 30); box(a0 - .2, a1 + .2, y1 + .2, ay + .2, 2.65, 2.85, 'paint', 0)
-    for i in range(5):
-        for j in range(3): cyl((-.8 + .4 * i, 2.25 + .42 * j, 2.648), .06, .006, 'spot')
-    area((0, 2.7, 2.6), (0, 2.7, 0), 1.8, 1.2, 24, (1, .84, .64)); N, W, E = ('y', y1, -1), ('x', x0, 1), ('x', x1, -1)
-    # Washing bowl in stone with a brass tap
-    lathe([(.17, 0), (.15, .3), (.25, .5), (.27, .62), (.25, .62), (.22, .52), (.001, .46)], 'travertine', (.92, 3.15 - .55, 0)); wall_tap(('x', a1, -1), 2.55, .95, 'brass', .28); lathe([(.05, 0), (.09, .05), (.085, .05), (.045, .008), (.001, .006)], 'brass', (-.6, ay - .3, .45)); towels(-.95, ay - .28, .45, 3)
-    # Washstand in travertine, tall arched mirror
-    vanity(W, -.55, .85, 1, 'travertine', 'travertine', .55, .22, .5, 'brass', 'travertine'); m = arch_points(.15, .42, 1.75, .42, 1.12); lit_mirror(W, m, True); vase(x0 + .2, .62, .795, 'ceramic', .7, 'pampas')
-    box(x0 + .06, x0 + .46, -.4, .7, .2, .23, 'walnut'); lathe([(.14, 0), (.18, .2), (.17, .2), (.13, .02)], 'rattan', (x0 + .26, .5, .23)); towels(x0 + .26, -.1, .23, 3, w=.3)
-    # Bench, towels and plant on the right
-    box(x1 - .42, x1 - .02, -.7, .85, .4, .45, 'walnut'); [box(x1 - .4, x1 - .04, y - .03, y + .03, 0, .4, 'walnut') for y in (-.6, .75)]; towels(x1 - .22, .5, .45, 4); soft(x1 - .4, x1 - .04, -.6, .1, .45, .5, 'sand cloth', .02)
-    for k in range(3): bar((x1, -.45 + .35 * k, 1.65), (x1 - .07, -.45 + .35 * k, 1.65), .012, 'brass')
-    soft(x1 - .1, x1 - .035, -.6, -.3, .75, 1.66, 'white cloth', .02); soft(x1 - .1, x1 - .035, .08, .42, .8, 1.66, 'rust cloth', .02); tall_plant(1.42, 1.3, 0, 1.0, 'concrete')
-    area((-.3, -.4, 2.75), (0, 0, 0), 1.4, 1.2, 14, (1, .92, .82)); day()
-    return dict(cam=(0, -1.15, 1.5), yaw=0., second='Hammam', heights=[1.1, 2.0, 2.8])
+def salle_de_bain_familiale():
+    """Soft blue and oak, a bath along the window side with its shower."""
+    x0, x1, y0, y1, h, e, f = -1.5, 1.5, -1.9, 1.65, 2.7, .72, -.1
+    floor(x0, x1, y0, y1); shell(x0, x1, y0, y1, h, n=[R(-.62, .3, 1.2, 2.25)], s=[R(-.43, .43, 0, 2.15)], group=dict(n='mur2', e='mur2')); N, W, E, S = ('y', y1, -1), ('x', x0, 1), ('x', x1, -1), ('y', y0, 1)
+    bay(N, -.62, .3, 1.2, 2.25, 1, 'white lacquer', 60); door(S, 0, m='white lacquer', handle='brass')
+    # Bath built in along the right wall
+    z = .56; wall('x', e, -1, f + .002, y1, .54, thick=.06, group='mur2', edge='ceramic'); wall('y', f, -1, e + .002, x1, .54, thick=.06, group='mur2', edge='ceramic'); box(e + .003, e + .05, f + .003, f + .05, 0, .53, 'ceramic', 0)
+    for q in ((e - .01, e + .07, f - .01, y1), (x1 - .07, x1, f - .01, y1), (e + .07, x1 - .07, f - .01, f + .09), (e + .07, x1 - .07, y1 - .09, y1)): box(*q, z - .03, z, 'ceramic', .008)
+    loft([(0, 0, .002, .33, .80, 16), (0, 0, -.03, .315, .77, 9), (0, 0, -.25, .28, .72, 6), (0, 0, -.41, .23, .64, 5)], 'ceramic', ((e + x1) / 2 + .003, (f + y1) / 2, z - .004), cap=(False, False)); box(e + .1, x1 - .1, f + .15, y1 - .15, z - .42, z - .4, 'ceramic', 0)
+    box(e + .02, e + .028, y1 - .85, y1, z, 2.0, glass(), 0); box(e + .015, e + .033, y1 - .86, y1 - .85, z, 2.0, 'brass', 0); rain_shower(N, 1.1, 'brass', 2.1, .22)
+    wb(E, f, .75, 0, .14, 1.3, 1.33, 'oaky'); bottles(x1 - .07, .35, 1.33, turn=True); vase(x1 - .07, .02, 1.33, 'clay', .5, 'olive')
+    vanity(W, .05, 1.35, 1, 'fronts low', 'worktop', .44, .4, .5, 'brass', drawers=2); lit_mirror(W, circle(.7, 1.68, .42), True); vase(x0 + .2, 1.18, .865, 'ceramic', .7, 'olive'); towels(x0 + .26, .22, .865, 3, ('white cloth', 'rust cloth', 'white cloth'), w=.3)
+    [wall_lamp(W, u, 1.75, 'brass') for u in (.12, 1.28)]
+    toilet_hung(W, -.5, 'brass'); art(W, -.5, 1.65, .5, .65, 4)
+    lathe([(.17, 0), (.21, .48), (.2, .48), (.15, .03)], 'rattan', (-.95 + .55, y1 - .3, 0)); soft(-.58, -.24, y1 - .46, y1 - .16, .42, .52, 'white cloth', .04); tall_plant(.28, y1 - .3, 0, .85, 'clay')
+    soft(-.25, .5, .25, 1.0, 0, .02, 'boucle', .008); drum(.42, -.02, .16, .42, 'oak'); towels(.42, -.02, .42, 2, w=.26, d=.2)
+    for k in (0, 1): bar((x1, -.95 + .35 * k, 1.6), (x1 - .07, -.95 + .35 * k, 1.6), .012, 'brass')
+    soft(x1 - .1, x1 - .035, -1.08, -.78, .75, 1.61, 'white cloth', .02); soft(x1 - .1, x1 - .035, -.73, -.43, .85, 1.61, 'sand cloth', .02)
+    ceiling(x0, x1, y0, y1, h, 0, [(-.7, .9), (.6, .9), (-.7, -.4), (.6, -.6)], 34); day((-.2, -.75, -.5), 4)
+    return dict(cam=(-.05, -1.4, 1.52), yaw=.02, pitch=-.14, second='Baignoire', heights=[1.2, 2.1, 2.7])
 
 
 # ================================================================ kitchens
@@ -495,5 +469,5 @@ def balcon_toit():
     return dict(cam=(.45, -1.7, 1.6), yaw=-.12, pitch=-.12, second='Muret', heights=[1.1, 1.6, 2.9], exposure=.82)
 
 
-ROOMS = [salle_de_bain_zen, salle_de_bain_hotel, salle_de_bain_compacte, salle_de_bain_spa, cuisine_en_l, cuisine_jardin, cuisine_en_u, cuisine_bleue, cuisine_banquette,
+ROOMS = [salle_de_bain_compacte, salle_de_bain_douche, salle_de_bain_familiale, cuisine_en_l, cuisine_jardin, cuisine_en_u, cuisine_bleue, cuisine_banquette,
          salon_villa, salon_appartement, salon_arches, salon_cheminee, jardin_piscine, jardin_pergola, jardin_patio, jardin_entree, balcon_mer, balcon_ville, balcon_loggia, balcon_toit]

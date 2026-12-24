@@ -48,80 +48,6 @@ def carved_door(axis, pos, face, u0, u1, z0, z1, m='wood', knob='brass'):
         tube([P(c - r * math.cos(a), zc - r * math.sin(a), .012), P(c + r * math.cos(a), zc + r * math.sin(a), .012)], .004, m)
 
 
-def toilet(x, y, rot):
-    loft([(0, -.30, 0, .11, .19, 2.6), (0, -.30, .12, .105, .18, 2.6), (0, -.34, .26, .15, .23, 2.4), (0, -.36, .36, .18, .25, 2.2), (0, -.36, .40, .185, .255, 2.2)], 'ceramic', (x, y, 0), rot)
-    loft([(0, -.36, .402, .185, .255, 2.2), (0, -.36, .425, .188, .258, 2.2), (0, -.36, .437, .178, .245, 2.2)], 'ceramic', (x, y, 0), rot)
-    loft([(0, -.09, .36, .18, .085, 6), (0, -.09, .74, .19, .09, 6), (0, -.09, .745, .2, .1, 6), (0, -.09, .775, .2, .1, 6), (0, -.09, .782, .19, .09, 6)], 'ceramic', (x, y, 0), rot)
-    q = Matrix.Rotation(rot, 3, 'Z') @ Vector((0, -.09, .785)); cyl((x + q.x, y + q.y, .785), .02, .012, 'chrome')
-
-
-def bidet(x, y, rot):
-    loft([(0, -.28, 0, .10, .17, 2.6), (0, -.28, .12, .10, .16, 2.6), (0, -.30, .28, .16, .24, 2.3), (0, -.31, .38, .18, .27, 2.2), (0, -.31, .40, .18, .27, 2.2),
-          (0, -.31, .398, .15, .235, 2.2), (0, -.31, .33, .12, .19, 2.1), (0, -.31, .29, .05, .08, 2)], 'ceramic', (x, y, 0), rot)
-    q = Matrix.Rotation(rot, 3, 'Z')
-    p = [q @ Vector(v) for v in [(0, -.09, .39), (0, -.09, .5), (0, -.12, .52), (0, -.2, .5)]]
-    tube([(x + v.x, y + v.y, v.z) for v in p], .012, 'brass')
-
-
-def salle_de_bain():
-    x0, x1, y0, y1, h = -1.75, 1.75, -1.45, 1.6, 2.9
-    sx0, sx1, sy0, sy1 = .42, 1.62, 1.8, 2.75
-    floor(x0, x1, y0, sy1)
-    arch = arch_points(1.02, .46, 1.72, .53)
-    wall('y', y1, -1, x0, x1, h, [arch], through=(1.02, .46, 1.72, .53))
-    wall('x', x0, 1, y0, y1, h, [rect_points(-.05, .85, 1.45, 2.4)])
-    wall('x', x1, -1, y0, y1, h)
-    wall('y', y0, 1, x0, x1, h, [arch_points(-.55, .44, 1.62, .44)])
-    for w in [('y', sy1, -1, sx0, sx1), ('x', sx0, 1, sy0, sy1), ('x', sx1, -1, sy0, sy1)]: wall(*w, h, group='mur2')
-    box(x0 - .2, x1 + .2, y0 - .2, sy1 + .2, h, h + .1, 'ceiling', 0)
-    frame('y', y1 - .018, -1, arch, .05, .02, M('marble'))
-    window('x', x0, 1, -.05, .85, 1.45, 2.4, light=75, screen=.075)
-    studded_door('y', y0 - .05, 1, -.55, .44, 2.06)
-    # Washstand: masonry, marble and carved doors
-    vx0, vx1, vy = -1.62, .02, 1.06
-    box(vx0, vx1, vy + .04, y1, .1, .80, 'lime', .01); box(vx0 + .03, vx1 - .03, vy + .1, y1, 0, .1, 'black', 0)
-    box(vx0 - .03, vx1 + .03, vy, y1 + .0, .80, .845, 'marble', .008)
-    n = 4
-    for i in range(n): carved_door('y', vy + .04, -1, vx0 + .05 + i * (vx1 - vx0 - .1) / n, vx0 + .05 + (i + 1) * (vx1 - vx0 - .1) / n, .14, .77)
-    cx = -.8
-    loft([(0, 0, 0, .14, .11, 2), (0, 0, .03, .19, .15, 2), (0, 0, .10, .25, .19, 2), (0, 0, .15, .275, .205, 2), (0, 0, .155, .268, .198, 2), (0, 0, .15, .26, .19, 2), (0, 0, .09, .22, .16, 2), (0, 0, .035, .1, .08, 2)], 'ceramic', (cx, 1.31, .845))
-    tap(cx, 1.55, .845, .17, .29)
-    m = arch_points(cx, .31, 1.72, .36, 1.17)
-    mirror('y', y1 - .012, -1, m); frame('y', y1 - .02, -1, m, .05, .03, M('wood')); frame('y', y1 - .03, -1, m, .012, .03, M('brass'))
-    for s in (-1, 1):                                   # wall lamps
-        sx = cx + s * .56
-        box(sx - .03, sx + .03, y1 - .02, y1, 1.62, 1.78, 'brass')
-        tube([(sx, y1 - .02, 1.66), (sx, y1 - .1, 1.64), (sx, y1 - .11, 1.7)], .007, 'brass')
-        lathe([(.028, 0), (.05, .05), (.052, .11), (.035, .16), (.033, .16), (.049, .11), (.047, .05), (.02, .005)], mat('opal', (1, .82, .6), .5, emit=3.2), (sx, y1 - .11, 1.7))
-    # Things on the washstand
-    lathe([(.035, 0), (.05, .05), (.045, .12), (.02, .16), (.022, .19), (.016, .19), (.001, .1)], 'glaze green', (-1.42, 1.4, .845))
-    leaves([(-1.42 + dx, 1.4 + dy, .845 + z) for dx, dy, z in np.random.default_rng(2).normal(0, 1, (70, 3)) * [.05, .05, .06] + [0, 0, .3]], .07, 'olive leaf', narrow=.3)
-    box(-.35, -.16, 1.22, 1.36, .845, .855, 'olive'); box(-.31, -.2, 1.25, 1.33, .855, .885, mat('savon', (.36, .37, .12), .6), .008)
-    for k in range(3): box(-.36, -.08, 1.38, 1.56, .847 + k * .055, .897 + k * .055, ['white cloth', 'blue cloth', 'white cloth'][k], .02)
-    # Toilet, bidet
-    toilet(x1, .98, -pi / 2); bidet(x1, .42, -pi / 2)
-    cyl((x1 - .06, .7, .72), .05, .1, 'white cloth', 'y'); tube([(x1, .64, .78), (x1 - .06, .64, .78), (x1 - .06, .64, .72), (x1 - .06, .76, .72)], .005, 'brass', smooth=False)
-    # Shower
-    tube([(1.02, sy1, 1.1), (1.02, sy1 - .05, 1.1), (1.02, sy1 - .05, 2.2), (1.02, sy1 - .12, 2.3), (1.02, sy1 - .36, 2.28)], .011, 'brass')
-    lathe([(.02, .05), (.03, .02), (.12, .01), (.12, 0), (.001, 0)], 'brass', (1.02, sy1 - .36, 2.23))
-    cyl((1.02, sy1 - .03, 1.1), .045, .06, 'brass', 'y'); tube([(1.02, sy1 - .06, 1.1), (1.1, sy1 - .07, 1.1)], .008, 'brass')
-    box(sx0 + .02, sx0 + .32, sy1 - .34, sy1 - .04, 0, .4, 'olive'); cyl((1.02, 2.28, .003), .05, .006, 'brass')
-    box(sx0 + .04, sx0 + .3, sy1 - .32, sy1 - .06, .4, .45, 'white cloth', .02)
-    area((1.02, 2.28, 2.85), (1.02, 2.28, 0), .8, .6, 14, (1, .9, .78))
-    # Towels on a rail, basket, mat, lantern
-    tube([(x0 + .07, .98, 1.3), (x0 + .07, 1.5, 1.3)], .009, 'brass')
-    for a, c in ((1.0, 'white cloth'), (1.26, 'blue cloth')):
-        box(x0 + .055, x0 + .062, a, a + .22, .78, 1.31, c, .003); box(x0 + .078, x0 + .086, a, a + .22, .62, 1.31, c, .003); cyl((x0 + .07, a + .11, 1.31), .015, .22, c, 'y')
-    lathe([(.17, 0), (.21, .2), (.2, .42), (.18, .42), (.19, .2), (.15, .02)], 'straw', (x0 + .32, .35, 0)); box(x0 + .2, x0 + .44, .24, .46, .3, .47, 'linen', .05)
-    r = mat('tapis bain', image=stripes([((.72, .68, .58), 5), ((.03, .1, .26), 1), ((.72, .68, .58), 1), ((.03, .1, .26), 1)]), rough=.95)
-    box(-1.25, -.35, .42, .92, 0, .012, 'linen', .004); cloth_plane(-1.25, -.35, .42, .92, .0135, r, True)
-    lantern(0, .1, 2.12, h, .95)
-    tall_plant(1.4, -1.1, 0, .95, 'glaze blue')
-    area((0, .1, 2.86), (0, .1, 0), 2.2, 1.8, 26, (1, .95, .88))
-    world((.35, .55, .95), (.8, .88, 1), 1.2); sun((.72, -.12, -.62), 5)
-    return dict(cam=(-.02, -.72, 1.5), yaw=.0, title='Salle de bain', second='Douche', heights=[1.2, 2.1, 2.9])
-
-
 def salon():
     x0, x1, y0, y1, h = -2.5, 2.5, -2.1, 2.2, 3.2
     ay = y1 + 1.35                                      # the kbou, a raised alcove behind a triple arch
@@ -293,4 +219,4 @@ def balcon():
     return dict(cam=(-.35, -.35, 1.55), yaw=1.1, pitch=-.2, title='Balcon', second='Muret', heights=[.42, 1.2, 3.5], exposure=.8)
 
 
-ROOMS = [salle_de_bain, salon, patio, balcon]
+ROOMS = [salon, patio, balcon]

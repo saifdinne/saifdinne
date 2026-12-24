@@ -1,14 +1,14 @@
 // What the customer sees after scanning the sign.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { Catalog } from './catalog.ts'
-import { defaultChoice, fromHash, FRONTS, JOINTS, jointMm, LAYINGS, metres, modelOf, money, PAINTS, partsOf, quantity, roomName, SECTIONS, sectionOf, size, toHash, WORKTOPS, type Choice, type Design, type Fittings } from './design.ts'
+import { colours, defaultChoice, fromHash, FRONTS, JOINTS, jointMm, LAYINGS, metres, modelOf, money, PAINTS, partsOf, quantity, roomName, SECTIONS, sectionOf, size, toHash, WORKTOPS, type Choice, type Design } from './design.ts'
 import type { Tile } from './tiles.ts'
 import { Icon, Pills, Sheet } from './ui.tsx'
-import { Viewer, ZONES, type Covering, type Part, type PartColors, type Room, type Zone } from './viewer.ts'
+import { Viewer, ZONES, type Covering, type Part, type Room, type Zone } from './viewer.ts'
 
 export const covering = (t: Tile, c: Choice): Covering => ({ image: t.image, w: t.w, h: t.h, finish: t.finish, motif: t.motif, laying: c.laying, jointMm: jointMm(t), jointColor: JOINTS[c.joint]!.color })
-export const PARTS: Record<Part, string> = { bas: 'Meubles bas', haut: 'Meubles hauts', plan: 'Plan de travail' }
-const colours = (f: Fittings): PartColors => ({ bas: FRONTS[f.bas]!.color, haut: FRONTS[f.haut]!.color, plan: WORKTOPS[f.plan]! })
+const PARTS: Record<Part, string> = { bas: 'Meubles bas', haut: 'Meubles hauts', plan: 'Plan de travail' }, BATH_PARTS: Record<Part, string> = { ...PARTS, bas: 'Meuble vasque', plan: 'Plan vasque' }
+const partNames = (room: string) => sectionOf(room).id === 'salle-de-bain' ? BATH_PARTS : PARTS
 export const goesOn = (t: Tile, z: Zone) => t.use === 'partout' || (t.use === 'sol') === (z === 'sol')
 
 const rooms = new Map<string, Promise<Room>>()
@@ -58,7 +58,7 @@ export function Customer({ catalog }: { catalog: Catalog }) {
   useEffect(() => {
     for (const z of ZONES) { const t = tile(design[z]); viewer.current?.setCover(z, t && covering(t, design[z]!)).catch(() => setBroken('L’image du carreau ne s’est pas chargée.')) }
     viewer.current?.setWalls(room?.heights[design.height] ?? 9, PAINTS[design.paint]!.color)
-    if (fittings) viewer.current?.setFittings(colours(fittings)).catch(() => setBroken('L’image du plan de travail ne s’est pas chargée.'))
+    if (fittings) viewer.current?.setFittings(colours(fittings)).catch(() => setBroken('L’image du plan ne s’est pas chargée.'))
     history.replaceState(null, '', toHash(design)); kept.current.set(design.room, design); last.current.set(section.id, design.room)
   }, [design, room, tiles])
   useEffect(() => { for (const r of [strip, tabs, models]) r.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' }) }, [zone, design.room])
@@ -93,13 +93,13 @@ export function Customer({ catalog }: { catalog: Catalog }) {
       <div class="zones" role="group" aria-label="Que changer">{(['mur', 'mur2', 'sol'] as Zone[]).map(z => <button key={z} aria-pressed={!part && z === zone} onClick={() => { setPart(null); setZone(z) }}>{names[z]}</button>)}
         {parts.length > 0 && <button aria-pressed={!!part} onClick={() => setPart(part ?? parts[0]!)}>Meubles</button>}</div>
       <div class="bar">
-        <p class="current" aria-live="polite">{part && fittings ? <><b>{(part === 'plan' ? WORKTOPS : FRONTS)[fittings[part]]!.name}</b> <span>{PARTS[part]}</span></>
+        <p class="current" aria-live="polite">{part && fittings ? <><b>{(part === 'plan' ? WORKTOPS : FRONTS)[fittings[part]]!.name}</b> <span>{partNames(design.room)[part]}</span></>
           : current ? <><b>{current.name}</b> <span>{current.ref} · {size(current)}{current.price !== null && ` · ${money(current.price)}/m²`}</span></> : <><b>Sans carreaux</b> <span>{zone === 'sol' ? 'sol nu' : 'mur peint'}</span></>}</p>
         <button class="round" aria-label="Pose, joints et couleur" onClick={() => setSheet('tune')}><Icon name="tune" /></button>
         <button class="primary" onClick={() => setSheet('send')}><Icon name="send" />Envoyer</button>
       </div>
       {part && fittings ? <div class="fittings">
-        <div class="tabs" role="group" aria-label="Élément">{parts.map(p => <button key={p} aria-pressed={p === part} onClick={() => setPart(p)}>{PARTS[p]}</button>)}</div>
+        <div class="tabs" role="group" aria-label="Élément">{parts.map(p => <button key={p} aria-pressed={p === part} onClick={() => setPart(p)}>{partNames(design.room)[p]}</button>)}</div>
         <div class="strip" key={part}>{(part === 'plan' ? WORKTOPS : FRONTS).map((o, i) => <button key={o.name} class="tile swatch" aria-pressed={fittings[part] === i} onClick={() => { chosen.current = true; setDesign(d => ({ ...d, meubles: { ...fittings, [part]: i } })) }}>
           {'image' in o ? <img class="thumb" src={o.image} alt="" /> : <i class="thumb" style={{ background: o.color }} />}<span>{o.name}</span></button>)}</div>
       </div> : <div class="strip" ref={strip}>
@@ -129,7 +129,7 @@ function Send({ design, tiles, names, whatsapp, parts, viewer, onClose }: { desi
   const [m2, setM2] = useState<Record<Zone, string>>({ sol: '', mur: '', mur2: '' }), [done, setDone] = useState('')
   const lines = (['mur', 'mur2', 'sol'] as Zone[]).flatMap(z => { const c = design[z], t = c && tiles.find(x => x.ref === c.ref); return t ? [{ z, c: c!, t, q: area(m2[z]) ? quantity(area(m2[z]), t, c!.laying) : null }] : [] })
   const room = roomName(design.room), link = location.href.split('#')[0] + toHash(design)
-  const f = design.meubles ?? modelOf(design.room).meubles, fitted = f ? parts.map(p => `${PARTS[p]} : ${(p === 'plan' ? WORKTOPS : FRONTS)[f[p]]!.name}`) : []
+  const f = design.meubles ?? modelOf(design.room).meubles, fitted = f ? parts.map(p => `${partNames(design.room)[p]} : ${(p === 'plan' ? WORKTOPS : FRONTS)[f[p]]!.name}`) : []
   const text = [`Mon choix pour : ${room}`, ...lines.map(({ z, t, q }) => `• ${names[z]} : ${t.name}, réf. ${t.ref}, ${size(t)}${q ? `, ${q.pieces} pièces (${metres(q.m2)})` : ''}`), ...fitted.map(s => `• ${s}`), link].join('\n')
   const total = lines.reduce((s, l) => s + (l.q?.price ?? 0), 0)
   const say = (s: string) => { setDone(s); setTimeout(() => setDone(''), 3000) }

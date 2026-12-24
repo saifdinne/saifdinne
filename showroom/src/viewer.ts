@@ -272,7 +272,6 @@ export class Viewer {
     const gl = this.gl, room = this.room!, [b, r, m] = this.roomImages as [HTMLImageElement, HTMLImageElement, HTMLImageElement]
     this.upload('base', 0, b, false, false, gl.REPEAT); this.upload('refl', 1, r, false, true, gl.REPEAT); this.upload('mask', 2, m, false, false, gl.REPEAT)
     if (this.roomImages[3]) this.upload('parts', 6, this.roomImages[3], false, false, gl.REPEAT)
-    gl.uniform1i(this.u('fitted'), this.roomImages[3] ? 1 : 0)
     const s = room.surfaces, flat = (f: (x: Surface) => number[]) => new Float32Array(s.flatMap(f))
     gl.uniform1i(this.u('n'), s.length); gl.uniform3fv(this.u('cam'), room.camera)
     gl.uniform4fv(this.u('sA'), flat(x => [AXIS[x.axis], x.pos, x.face, ZONES.indexOf(x.group)]))
@@ -343,6 +342,7 @@ export class Viewer {
     gl.uniformMatrix3fv(this.u('view'), false, this.basis()); gl.uniform2fv(this.u('tanF'), this.tans()); gl.uniform2f(this.u('px'), 2 / w, 2 / h)
     gl.uniform1f(this.u('wallTop'), this.wallTop); gl.uniform3fv(this.u('paint'), linear(this.paint))
     const get = (z: Zone) => this.covers[z], fit = this.fittings
+    gl.uniform1i(this.u('fitted'), this.roomImages[3] && this.topImage ? 1 : 0)
     gl.uniform3fv(this.u('front'), fit ? [...linear(fit.bas), ...linear(fit.haut)] : [.5, .5, .5, .5, .5, .5]); gl.uniform2f(this.u('topSize'), fit?.plan.w ?? 1, fit?.plan.h ?? 1)
     gl.uniform4fv(this.u('size'), ZONES.flatMap(z => { const k = get(z); return k ? [k.w / 100, k.h / 100, k.jointMm / 1000, LAYING[k.laying]] : [1, 1, 0.002, 0] }))
     gl.uniform4fv(this.u('look'), ZONES.flatMap(z => { const k = get(z); return k ? [...FINISH[k.finish], MOTIF[k.motif], 1] : [0, 0, 0, 0] }))

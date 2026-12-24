@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { deleteTile, isSignedIn, saveShop, saveTile, signIn, signOut, type Catalog } from './catalog.ts'
 import { covering, roomData, Thumb } from './customer.tsx'
-import { defaultChoice, size } from './design.ts'
+import { colours, defaultChoice, modelOf, size } from './design.ts'
 import { findTile, ordered, readLight, readPhoto, shrink, straighten, type Quad } from './photo.ts'
 import type { Tile, TileData, Use } from './tiles.ts'
 import { Icon, Pills } from './ui.tsx'
@@ -135,11 +135,12 @@ function Corners({ photo, onCut }: { photo: HTMLCanvasElement; onCut: (c: { url:
   </>
 }
 
+const PREVIEW = 'salle-de-bain-compacte'
 function Preview({ tile }: { tile: Tile }) {
   const canvas = useRef<HTMLCanvasElement>(null), v = useRef<Viewer | null>(null), [error, setError] = useState('')
   useEffect(() => {
     try { v.current = new Viewer(canvas.current!) } catch { setError('L’aperçu 3D ne marche pas sur cet appareil.'); return }
-    roomData('salle-de-bain').then(async r => { v.current?.setWalls(9, '#f2ede2'); await v.current?.setRoom(r, 'rooms') }).catch(() => setError('La pièce ne s’est pas chargée.'))
+    roomData(PREVIEW).then(async r => { v.current?.setWalls(9, '#f2ede2'); v.current?.setFittings(colours(modelOf(PREVIEW).meubles!)).catch(() => {}); await v.current?.setRoom(r, 'rooms') }).catch(() => setError('La pièce ne s’est pas chargée.'))
     return () => v.current?.destroy()
   }, [])
   useEffect(() => {

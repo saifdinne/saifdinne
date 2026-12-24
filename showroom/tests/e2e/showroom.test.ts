@@ -73,10 +73,10 @@ test('the owner photographs a tile and a customer sees it from its QR code', asy
   const customer = await phone()
   await customer.goto(`${URL}#carreau=${encodeURIComponent('r 1/a')}`); await settled(customer)
   assert.match(await customer.innerText('.current'), /Rouge/)
-  const [r, g, b] = await colour(customer, .5, .62) as [number, number, number]
+  const [r, g, b] = await colour(customer, .5, .5) as [number, number, number]
   assert.ok(r > g * 1.5 && r > b * 1.5, `the wall is red: ${[r, g, b]}`)
-  for (const z of ['Murs', 'Douche']) { await customer.click(`.zones >> text="${z}"`); await customer.click('.strip >> text="Sans"') }
-  const [r2, g2] = await colour(customer, .5, .62) as [number, number, number]
+  for (const z of ['Murs', 'Baignoire']) { await customer.click(`.zones >> text="${z}"`); await customer.click('.strip >> text="Sans"') }
+  const [r2, g2] = await colour(customer, .5, .5) as [number, number, number]
   assert.ok(Math.abs(r2 - g2) < 30, 'without tiles the wall is painted')
   await customer.click('.tile:has-text("Rouge")'); await customer.click('text=Envoyer')
   await customer.locator('.lines input').first().fill('10')

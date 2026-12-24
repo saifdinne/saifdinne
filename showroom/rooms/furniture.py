@@ -14,6 +14,8 @@ MORE.update({
     'fronts high': dict(color=(.5, .5, .5), rough=.5),
     'worktop': dict(color=(.75, .75, .75), rough=.35),
     'clay': dict(color=(.55, .30, .19), rough=.6),
+    'soft blue': dict(color=(.17, .26, .33), rough=.5),
+    'cream': dict(color=(.72, .66, .55), rough=.5),
     'graphite': dict(color=(.028, .029, .032), rough=.42),
     'black metal': dict(color=(.012, .012, .013), rough=.4, metal=.3),
     'bronze': dict(color=(.085, .06, .045), rough=.4, metal=.8),
