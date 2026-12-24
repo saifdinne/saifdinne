@@ -5,6 +5,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 TILE_ALBEDO = 0.75   # the shader divides by this to recover the light on a tiled surface
+PARTS = {'fronts low': 'bas', 'fronts high': 'haut', 'worktop': 'plan'}   # fittings whose colour the customer chooses
 RANGE = 3.0          # brightest linear value kept in base and reflection images
 GAMMA = 2.4
 
@@ -15,7 +16,7 @@ D = bpy.data
 
 def reset():
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    surfaces.clear(); mirrors.clear()
+    surfaces.clear(); mirrors.clear(); _mats.clear()
     random.seed(7)
 
 
@@ -73,9 +74,12 @@ def image(pixels):
     return im
 
 
+MORE = {}   # further named materials, added by furniture.py
+
+
 def M(name):
     """Named materials used across the rooms."""
-    s = {
+    s = MORE.get(name) or {
         'lime': dict(color=(.80, .785, .75), rough=.9, bump=(9, .25)),
         'ceiling': dict(color=(.80, .79, .765), rough=.9),
         'blue': dict(color=(.018, .105, .30), rough=.38, bump=(40, .08)),
@@ -599,11 +603,12 @@ def _render(path, w, samples, denoise):
     return a
 
 
-def shoot(name, cam, out, width=4096, samples=96, yaw=0., pitch=-.12, title='', second=None, exposure=1., heights=None, only_geometry=False):
+def shoot(name, cam, out, width=4096, samples=96, yaw=0., pitch=-.12, title='', second=None, exposure=1., heights=None, only_geometry=False, only_light=False):
     """Renders the three images and writes the room's geometry for the shader."""
     from PIL import Image
     os.makedirs(out, exist_ok=True)
-    json.dump(dict(id=name, title=title, second=second, camera=list(cam), yaw=yaw, pitch=pitch, heights=heights, surfaces=surfaces, mirrors=mirrors),
+    parts = [p for n, p in PARTS.items() if n in D.materials]
+    json.dump(dict(id=name, title=title, second=second, camera=list(cam), yaw=yaw, pitch=pitch, heights=heights, surfaces=surfaces, mirrors=mirrors, **(dict(parts=parts) if parts else {})),
               open(f'{out}/{name}.json', 'w'), separators=(',', ':'))
     if only_geometry: return
     c = D.cameras.new('c'); c.type = 'PANO'
@@ -614,6 +619,7 @@ def shoot(name, cam, out, width=4096, samples=96, yaw=0., pitch=-.12, title='', 
     tmp = os.path.join('/tmp', f'{name}-{os.getpid()}.exr')
     enc = lambda a: Image.fromarray((np.clip(a * exposure / RANGE, 0, 1) ** (1 / GAMMA) * 255 + .5).astype(np.uint8))
     enc(_render(tmp, width, samples, True)).save(f'{out}/{name}-base.webp', quality=84, method=6)
+    if only_light: return
 
     # Reflections: what a polished tile would mirror, everything else unchanged.
     t = tile(); nt = t.node_tree; N, L = nt.nodes, nt.links; N.clear()
@@ -640,4 +646,9 @@ def shoot(name, cam, out, width=4096, samples=96, yaw=0., pitch=-.12, title='', 
     a[..., 2] = np.kron(b[..., 2], np.ones((2, 2)))
     a = np.round(np.clip(a, 0, 1) * 16) / 16                # few levels, so that the lossless file stays small
     Image.fromarray((a * 255).astype(np.uint8)).save(f'{out}/{name}-mask.webp', lossless=True, quality=90, method=6)
+    if parts:                                               # red = lower cupboards, green = upper ones, blue = worktop
+        for m in D.materials:
+            if m.name != 'GLASS': _emission(m, tuple(float(m.name == n) for n in PARTS), (0, 0, 0), False)
+        a = np.round(np.clip(_render(tmp, width, 12, False), 0, 1) * 16) / 16
+        Image.fromarray((a * 255).astype(np.uint8)).save(f'{out}/{name}-parts.webp', lossless=True, quality=90, method=6)
     print('done', name, flush=True)

@@ -36,12 +36,13 @@ Open http://localhost:8787. Tests: `npm test`, then `npm run build` and `npm run
 
 ## How it works
 
-- **Rooms.** `rooms/` builds five Tunisian rooms in Blender and renders each once into three 360° images: light, reflections, and a mask of the surfaces to tile. The phone draws one rectangle and computes the tiles in the shader (`src/viewer.ts`), at their real size, lit by the room and reflected in the mirror and in polished floors. This gives the look of a slow render at the speed of a photo. The limit is that the customer looks around from one spot and cannot walk.
+- **Rooms.** `rooms/` builds the rooms in Blender: five kitchens, and for now one bathroom, living room, garden and balcony. Each is rendered once into 360° images: light, reflections, and a mask of the surfaces to tile. The phone draws one rectangle and computes the tiles in the shader (`src/viewer.ts`), at their real size, lit by the room and reflected in the mirror and in polished floors. This gives the look of a slow render at the speed of a photo. The limit is that the customer looks around from one spot and cannot walk.
+- **Kitchen colours.** Cupboards and worktops are rendered in neutral grey, with one more image that marks them. The shader gives them their colour, so any colour can be offered without a new render. The colours are in `src/design.ts` (`FRONTS`, `WORKTOPS`).
 - **Photos.** `src/photo.ts` finds the four corners, squares the tile, and reads the light from the white paper around it to remove shadows and yellow lamps. The owner can move the corners.
 - **Links.** The whole design is in the address after `#`, so it is never sent to the server or stored.
 - **Server.** `worker/index.ts`, one password, a signed 30-day cookie, 8 wrong tries per 15 minutes. Changing the password signs everyone out.
 
-Rooms are rendered again only when their design changes: `pip install bpy pillow`, then `python rooms/rooms.py public/rooms` (add `--draft` for a quick look, or a room's name).
+Rooms are rendered again only when their design changes: `pip install bpy pillow`, then `python rooms/render.py public/rooms <room>` (`--draft` gives a quick look at the light). `modern.py` holds the contemporary rooms (the kitchens are in the app, the others are drafts), `medina.py` the traditional ones, `furniture.py` and `kit.py` what they are made of. The list of models, their names and their starting tiles are in `src/design.ts`. After a change, `npm run build:essai` and `node scripts/miniatures.ts` redraw the small pictures on the buttons.
 
 ## Not done
 

@@ -1,12 +1,14 @@
 // What the customer sees after scanning the sign.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { Catalog } from './catalog.ts'
-import { defaultChoice, fromHash, JOINTS, jointMm, LAYINGS, metres, money, PAINTS, quantity, ROOMS, size, toHash, type Choice, type Design } from './design.ts'
+import { defaultChoice, fromHash, FRONTS, JOINTS, jointMm, LAYINGS, metres, modelOf, money, PAINTS, quantity, roomName, SECTIONS, sectionOf, size, toHash, WORKTOPS, type Choice, type Design, type Fittings } from './design.ts'
 import type { Tile } from './tiles.ts'
 import { Icon, Pills, Sheet } from './ui.tsx'
-import { Viewer, ZONES, type Covering, type Room, type Zone } from './viewer.ts'
+import { Viewer, ZONES, type Covering, type Part, type PartColors, type Room, type Zone } from './viewer.ts'
 
 export const covering = (t: Tile, c: Choice): Covering => ({ image: t.image, w: t.w, h: t.h, finish: t.finish, motif: t.motif, laying: c.laying, jointMm: jointMm(t), jointColor: JOINTS[c.joint]!.color })
+export const PARTS: Record<Part, string> = { bas: 'Meubles bas', haut: 'Meubles hauts', plan: 'Plan de travail' }
+const colours = (f: Fittings): PartColors => ({ bas: FRONTS[f.bas]!.color, haut: FRONTS[f.haut]!.color, plan: WORKTOPS[f.plan]! })
 export const goesOn = (t: Tile, z: Zone) => t.use === 'partout' || (t.use === 'sol') === (z === 'sol')
 
 const rooms = new Map<string, Promise<Room>>()
@@ -15,40 +17,40 @@ export const roomData = (id: string) => {
   return rooms.get(id)!
 }
 
-/** First choice for each room, so that nobody lands on bare walls. */
+/** First choice for each model, so that nobody lands on bare walls. A shop's own tiles go on the second surface and the floor. */
 function start(tiles: Tile[], room: string): Omit<Design, 'room'> {
-  const k = ROOMS.findIndex(r => r.id === room), by = (...refs: string[]) => tiles.find(t => t.ref === refs[k])
-  const wall = by('EX-01', 'EX-03', 'EX-02', 'EX-04', 'EX-05') ?? tiles.find(t => goesOn(t, 'mur')), floor = by('EX-11', 'EX-12', 'EX-10', 'EX-13', 'EX-12') ?? tiles.find(t => goesOn(t, 'sol'))
-  const second = by('EX-07', 'EX-03', 'EX-02', 'EX-02', 'EX-05')
-  return { sol: floor ? defaultChoice(floor) : null, mur: wall && k !== 1 ? defaultChoice(wall) : null, mur2: second ? defaultChoice(second) : wall ? defaultChoice(wall) : null, height: 1, paint: 0 }
+  const [mur, mur2, sol] = modelOf(room).start, by = (ref: string | null) => tiles.find(t => t.ref === ref), pick = (t: Tile | undefined) => t ? defaultChoice(t) : null
+  return { sol: pick(by(sol) ?? tiles.find(t => goesOn(t, 'sol'))), mur: pick(mur ? by(mur) ?? tiles.find(t => goesOn(t, 'mur')) : undefined), mur2: pick(by(mur2) ?? tiles.find(t => goesOn(t, 'mur'))), height: mur ? 1 : 2, paint: 0, meubles: null }
 }
 
 function open(tiles: Tile[]): Design {
   const h = fromHash(location.hash), known = (c: Choice | null | undefined) => c && tiles.some(t => t.ref === c.ref) ? c : null
   const asked = h.tile ? tiles.find(t => t.ref.toLowerCase() === h.tile!.toLowerCase()) : undefined
-  const room = h.room ?? 'salle-de-bain', s = start(tiles, room)
-  if (asked) return { room, ...s, ...(goesOn(asked, 'sol') ? { sol: defaultChoice(asked) } : { mur: defaultChoice(asked) }) }
-  if (h.room) return { room, sol: known(h.sol), mur: known(h.mur), mur2: known(h.mur2), height: h.height ?? 1, paint: h.paint ?? 0 }
+  const room = h.room ?? SECTIONS[0]!.models[0]!.id, s = start(tiles, room)
+  if (asked) return { room, ...s, ...(goesOn(asked, 'sol') ? { sol: defaultChoice(asked) } : { mur2: defaultChoice(asked) }) }
+  if (h.room) return { room, sol: known(h.sol), mur: known(h.mur), mur2: known(h.mur2), height: h.height ?? 1, paint: h.paint ?? 0, meubles: h.meubles ?? null }
   return { room, ...s }
 }
 
 export function Customer({ catalog }: { catalog: Catalog }) {
   const { tiles, shop } = catalog
-  const [design, setDesign] = useState(() => open(tiles)), [zone, setZone] = useState<Zone>(() => { const t = fromHash(location.hash).tile; const f = t && tiles.find(x => x.ref.toLowerCase() === t.toLowerCase()); return f && goesOn(f, 'sol') ? 'sol' : 'mur' })
+  const [design, setDesign] = useState(() => open(tiles)), [zone, setZone] = useState<Zone>(() => { const t = fromHash(location.hash).tile; const f = t && tiles.find(x => x.ref.toLowerCase() === t.toLowerCase()); return f && goesOn(f, 'sol') ? 'sol' : 'mur2' })
+  const [part, setPart] = useState<Part | null>(null)          // the kitchen fitting being coloured, instead of a tiled surface
   const [room, setRoom] = useState<Room | null>(null), [busy, setBusy] = useState(true), [sheet, setSheet] = useState<'' | 'tune' | 'send'>(''), [hint, setHint] = useState(true), [broken, setBroken] = useState('')
-  const canvas = useRef<HTMLCanvasElement>(null), viewer = useRef<Viewer | null>(null), kept = useRef(new Map<string, Design>()), strip = useRef<HTMLDivElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null), viewer = useRef<Viewer | null>(null), kept = useRef(new Map<string, Design>()), last = useRef(new Map<string, string>()), chosen = useRef(false), strip = useRef<HTMLDivElement>(null), tabs = useRef<HTMLElement>(null), models = useRef<HTMLElement>(null)
+  const section = sectionOf(design.room), fittings = design.meubles ?? modelOf(design.room).meubles, parts = room?.id === design.room ? room.parts : undefined
   const tile = (c: Choice | null) => c ? tiles.find(t => t.ref === c.ref) : undefined
 
   useEffect(() => {
     try {
       const v = viewer.current = new Viewer(canvas.current!)
-      v.onTap = z => { setZone(z); setHint(false) }
+      v.onTap = z => { if (z in PARTS) setPart(z as Part); else { setPart(null); setZone(z as Zone) } setHint(false) }
       return () => v.destroy()
     } catch { setBroken('Ce téléphone ne peut pas afficher la 3D. Essayez avec un navigateur à jour.') }
   }, [])
   const load = () => {
     let live = true; setBusy(true); setBroken('')
-    roomData(design.room).then(async r => { await viewer.current?.setRoom(r, 'rooms'); if (live) { setRoom(r); setBusy(false) } })
+    roomData(design.room).then(async r => { await viewer.current?.setRoom(r, 'rooms'); if (live) { setRoom(r); setBusy(false); setPart(p => p && r.parts?.includes(p) ? p : null) } })
       .catch(() => { if (live) { setBusy(false); setBroken('La pièce ne s’est pas chargée. Vérifiez la connexion.') } })
     return () => { live = false }
   }
@@ -56,50 +58,64 @@ export function Customer({ catalog }: { catalog: Catalog }) {
   useEffect(() => {
     for (const z of ZONES) { const t = tile(design[z]); viewer.current?.setCover(z, t && covering(t, design[z]!)).catch(() => setBroken('L’image du carreau ne s’est pas chargée.')) }
     viewer.current?.setWalls(room?.heights[design.height] ?? 9, PAINTS[design.paint]!.color)
-    history.replaceState(null, '', toHash(design)); kept.current.set(design.room, design)
+    if (fittings) viewer.current?.setFittings(colours(fittings)).catch(() => setBroken('L’image du plan de travail ne s’est pas chargée.'))
+    history.replaceState(null, '', toHash(design)); kept.current.set(design.room, design); last.current.set(section.id, design.room)
   }, [design, room, tiles])
-  useEffect(() => { strip.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' }) }, [zone, design.room])
+  useEffect(() => { for (const r of [strip, tabs, models]) r.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' }) }, [zone, design.room])
   useEffect(() => { const t = setTimeout(() => setHint(false), 9000); return () => clearTimeout(t) }, [])
 
   const names: Record<Zone, string> = { sol: 'Sol', mur: 'Murs', mur2: room?.second ?? '…' }
   const choice = design[zone], current = tile(choice)
   const list = useMemo(() => tiles.filter(t => goesOn(t, zone)), [tiles, zone])
-  const change = (c: Choice | null) => setDesign(d => ({ ...d, [zone]: c }))
+  const change = (c: Choice | null) => { chosen.current = true; setDesign(d => ({ ...d, [zone]: c })) }
+  // Another model of the same room keeps the tiles the customer has chosen, so that models can be compared.
   const go = (id: string) => {
-    const next = kept.current.get(id) ?? { room: id, ...start(tiles, id), ...(catalog.examples ? {} : { sol: design.sol, mur: design.mur, mur2: design.mur2 }) }
-    setDesign(next); if (!next[zone]) setZone((['mur', 'mur2', 'sol'] as Zone[]).find(z => next[z]) ?? zone)
+    const { sol, mur, mur2, height, paint, meubles } = design, own = { sol, mur, mur2 }, same = sectionOf(id) === section
+    if (!same) chosen.current = false
+    const next = same && chosen.current ? { room: id, ...own, height, paint, meubles } : kept.current.get(id) ?? { room: id, ...start(tiles, id), ...(catalog.examples || !(sol || mur || mur2) ? {} : own) }
+    setDesign(next); if (!next[zone]) setZone((['mur2', 'mur', 'sol'] as Zone[]).find(z => next[z]) ?? zone)
   }
 
   return <main class="app">
     <div class="view">
-      <canvas ref={canvas} tabIndex={0} aria-label={`Vue à 360° : ${ROOMS.find(r => r.id === design.room)!.name}. Glissez pour regarder autour, touchez un mur ou le sol pour le choisir.`} />
-      <nav class="rooms" aria-label="Pièces">{ROOMS.map(r => <button key={r.id} aria-pressed={r.id === design.room} onClick={() => go(r.id)}>{r.name}</button>)}</nav>
+      <canvas ref={canvas} tabIndex={0} aria-label={`Vue à 360° : ${roomName(design.room)}. Glissez pour regarder autour, touchez un mur, le sol ou un meuble pour le choisir.`} />
+      <div class="over">
+        <nav class="rooms" aria-label="Pièces" ref={tabs}>{SECTIONS.map(s => <button key={s.id} aria-pressed={s === section} onClick={() => { if (s !== section) go(last.current.get(s.id) ?? s.models[0]!.id) }}>{s.name}</button>)}</nav>
+        {section.models.length > 1 && <nav class="rooms models" aria-label="Modèles" ref={models}>{section.models.map(m => <button key={m.id} aria-pressed={m.id === design.room} onClick={() => { if (m.id !== design.room) go(m.id) }}>
+          <img src={`rooms/${m.id}-mini.webp`} alt="" width="72" height="48" /><span>{m.name}</span></button>)}</nav>}
+        {catalog.examples && <p class="tag">Carreaux d’exemple</p>}
+      </div>
       {busy && <p class="note" role="status">Chargement de la pièce…</p>}
       {broken && <p class="note bad" role="alert">{broken} <button onClick={load}>Réessayer</button></p>}
-      {!busy && !broken && hint && <p class="note">Glissez pour tourner. Touchez un mur ou le sol.</p>}
-      {catalog.examples && <p class="tag">Carreaux d’exemple</p>}
+      {!busy && !broken && hint && <p class="note">Glissez pour tourner. {parts ? "Touchez un mur, le sol ou un meuble." : "Touchez un mur ou le sol."}</p>}
     </div>
     <section class="panel" aria-label="Carreaux">
+      <div class="zones" role="group" aria-label="Que changer">{(['mur', 'mur2', 'sol'] as Zone[]).map(z => <button key={z} aria-pressed={!part && z === zone} onClick={() => { setPart(null); setZone(z) }}>{names[z]}</button>)}
+        {parts && <button aria-pressed={!!part} onClick={() => setPart(part ?? parts[0]!)}>Meubles</button>}</div>
       <div class="bar">
-        <div class="zones" role="group" aria-label="Où poser">{(['mur', 'mur2', 'sol'] as Zone[]).map(z => <button key={z} aria-pressed={z === zone} onClick={() => setZone(z)}>{names[z]}</button>)}</div>
+        <p class="current" aria-live="polite">{part && fittings ? <><b>{(part === 'plan' ? WORKTOPS : FRONTS)[fittings[part]]!.name}</b> <span>{PARTS[part]}</span></>
+          : current ? <><b>{current.name}</b> <span>{current.ref} · {size(current)}{current.price !== null && ` · ${money(current.price)}/m²`}</span></> : <><b>Sans carreaux</b> <span>{zone === 'sol' ? 'sol nu' : 'mur peint'}</span></>}</p>
         <button class="round" aria-label="Pose, joints et couleur" onClick={() => setSheet('tune')}><Icon name="tune" /></button>
         <button class="primary" onClick={() => setSheet('send')}><Icon name="send" />Envoyer</button>
       </div>
-      <p class="current" aria-live="polite">{current ? <><b>{current.name}</b> <span>{current.ref} · {size(current)}{current.price !== null && ` · ${money(current.price)}/m²`}</span></> : <><b>Sans carreaux</b> <span>{zone === 'sol' ? 'sol nu' : 'mur peint'}</span></>}</p>
-      <div class="strip" ref={strip}>
+      {part && parts && fittings ? <div class="fittings">
+        <div class="tabs" role="group" aria-label="Élément">{parts.map(p => <button key={p} aria-pressed={p === part} onClick={() => setPart(p)}>{PARTS[p]}</button>)}</div>
+        <div class="strip" key={part}>{(part === 'plan' ? WORKTOPS : FRONTS).map((o, i) => <button key={o.name} class="tile swatch" aria-pressed={fittings[part] === i} onClick={() => { chosen.current = true; setDesign(d => ({ ...d, meubles: { ...fittings, [part]: i } })) }}>
+          {'image' in o ? <img class="thumb" src={o.image} alt="" /> : <i class="thumb" style={{ background: o.color }} />}<span>{o.name}</span></button>)}</div>
+      </div> : <div class="strip" ref={strip}>
         {list.map(t => <button key={t.id} class="tile" aria-pressed={t.ref === choice?.ref} onClick={() => change({ ...(choice ?? defaultChoice(t)), ref: t.ref })}>
           <Thumb tile={t} /><span>{t.name}</span><small>{size(t)}</small></button>)}
         <button class="tile" aria-pressed={!choice} onClick={() => change(null)}><i class="thumb none" /><span>Sans</span><small>{zone === 'sol' ? 'sol nu' : 'peinture'}</small></button>
         {!list.length && <p class="empty">Aucun carreau pour cette surface.</p>}
-      </div>
+      </div>}
     </section>
     {sheet === 'tune' && <Sheet title={`Pose : ${names[zone].toLowerCase()}`} onClose={() => setSheet('')}>
       {choice && <><Pills label="Pose" value={choice.laying} options={LAYINGS} onChange={laying => change({ ...choice, laying })} />
         <Pills label="Joints" value={choice.joint} options={JOINTS.map((j, id) => ({ id, ...j }))} onChange={joint => change({ ...choice, joint })} /></>}
-      {zone === 'mur' && room && <Pills label="Hauteur des carreaux" value={design.height} options={room.heights.map((h, id) => ({ id, name: id === 2 ? 'Tout le mur' : `${h.toFixed(2).replace('.', ',')} m` }))} onChange={height => setDesign(d => ({ ...d, height }))} />}
-      <Pills label="Peinture" value={design.paint} options={PAINTS.map((p, id) => ({ id, ...p }))} onChange={paint => setDesign(d => ({ ...d, paint }))} />
+      {zone === 'mur' && room && <Pills label="Hauteur des carreaux" value={design.height} options={room.heights.map((h, id) => ({ id, name: id === 2 ? 'Tout le mur' : `${h.toFixed(2).replace('.', ',')} m` }))} onChange={height => { chosen.current = true; setDesign(d => ({ ...d, height })) }} />}
+      <Pills label="Peinture" value={design.paint} options={PAINTS.map((p, id) => ({ id, ...p }))} onChange={paint => { chosen.current = true; setDesign(d => ({ ...d, paint })) }} />
     </Sheet>}
-    {sheet === 'send' && <Send design={design} tiles={tiles} names={names} whatsapp={shop.whatsapp} viewer={viewer.current} onClose={() => setSheet('')} />}
+    {sheet === 'send' && <Send design={design} tiles={tiles} names={names} whatsapp={shop.whatsapp} parts={parts ?? []} viewer={viewer.current} onClose={() => setSheet('')} />}
   </main>
 }
 
@@ -109,11 +125,12 @@ export const Thumb = ({ tile: t }: { tile: Tile }) => t.motif === 'rosace'
 
 const area = (s: string) => { const v = Number(s.replace(',', '.')); return v > 0 && v < 10000 ? v : 0 }
 
-function Send({ design, tiles, names, whatsapp, viewer, onClose }: { design: Design; tiles: Tile[]; names: Record<Zone, string>; whatsapp: string; viewer: Viewer | null; onClose: () => void }) {
+function Send({ design, tiles, names, whatsapp, parts, viewer, onClose }: { design: Design; parts: Part[]; tiles: Tile[]; names: Record<Zone, string>; whatsapp: string; viewer: Viewer | null; onClose: () => void }) {
   const [m2, setM2] = useState<Record<Zone, string>>({ sol: '', mur: '', mur2: '' }), [done, setDone] = useState('')
   const lines = (['mur', 'mur2', 'sol'] as Zone[]).flatMap(z => { const c = design[z], t = c && tiles.find(x => x.ref === c.ref); return t ? [{ z, c: c!, t, q: area(m2[z]) ? quantity(area(m2[z]), t, c!.laying) : null }] : [] })
-  const room = ROOMS.find(r => r.id === design.room)!.name, link = location.href.split('#')[0] + toHash(design)
-  const text = [`Mon choix pour : ${room}`, ...lines.map(({ z, t, q }) => `• ${names[z]} : ${t.name}, réf. ${t.ref}, ${size(t)}${q ? `, ${q.pieces} pièces (${metres(q.m2)})` : ''}`), link].join('\n')
+  const room = roomName(design.room), link = location.href.split('#')[0] + toHash(design)
+  const f = design.meubles ?? modelOf(design.room).meubles, fitted = f ? parts.map(p => `${PARTS[p]} : ${(p === 'plan' ? WORKTOPS : FRONTS)[f[p]]!.name}`) : []
+  const text = [`Mon choix pour : ${room}`, ...lines.map(({ z, t, q }) => `• ${names[z]} : ${t.name}, réf. ${t.ref}, ${size(t)}${q ? `, ${q.pieces} pièces (${metres(q.m2)})` : ''}`), ...fitted.map(s => `• ${s}`), link].join('\n')
   const total = lines.reduce((s, l) => s + (l.q?.price ?? 0), 0)
   const say = (s: string) => { setDone(s); setTimeout(() => setDone(''), 3000) }
   const picture = async () => {

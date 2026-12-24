@@ -1,16 +1,29 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { test } from 'node:test'
-import { fromHash, quantity, toHash, type Design } from '../src/design.ts'
+import examples from '../src/examples.json' with { type: 'json' }
+import { fromHash, quantity, roomName, SECTIONS, toHash, type Design } from '../src/design.ts'
 import { checkShop, checkTile } from '../src/tiles.ts'
 
 test('a design survives the trip through a link', () => {
-  const d: Design = { room: 'patio', sol: { ref: 'MB 60/60-é', laying: 'diagonale', joint: 2 }, mur: null, mur2: { ref: 'A&h=2', laying: 'decalee', joint: 0 }, height: 2, paint: 3 }
+  const d: Design = { room: 'patio', sol: { ref: 'MB 60/60-é', laying: 'diagonale', joint: 2 }, mur: null, mur2: { ref: 'A&h=2', laying: 'decalee', joint: 0 }, height: 2, paint: 3, meubles: { bas: 3, haut: 5, plan: 2 } }
   const { mur, ...rest } = d
   assert.equal(mur, null); assert.deepEqual(fromHash(toHash(d)), rest)
 })
 
+test('the kitchen has its five models, and every model has its files and known tiles', () => {
+  const models = SECTIONS.flatMap(s => s.models), refs = new Set(examples.map(t => t.ref))
+  assert.equal(SECTIONS.find(s => s.id === 'cuisine')!.models.length, 5); assert.equal(new Set(models.map(m => m.id)).size, models.length)
+  for (const m of models) {
+    for (const f of ['.json', '-base.webp', '-refl.webp', '-mask.webp', '-mini.webp', ...(m.meubles ? ['-parts.webp'] : [])]) assert.ok(existsSync(`public/rooms/${m.id}${f}`), m.id + f)
+    for (const r of m.start) assert.ok(r === null || refs.has(r), m.id)
+    assert.equal(fromHash(`#p=${m.id}`).room, m.id)
+  }
+  assert.equal(roomName('cuisine-bleue'), 'Cuisine, modèle Bleue'); assert.equal(roomName('patio'), 'Jardin')
+})
+
 test('a damaged or foreign link is ignored', () => {
-  assert.deepEqual(fromHash('#p=cave&sol=%E0%A4%A&h=9&c=77&carreau=%'), {})
+  assert.deepEqual(fromHash('#p=cave&sol=%E0%A4%A&h=9&c=77&m=1.99.0&carreau=%'), {})
   assert.deepEqual(fromHash(''), {})
 })
 

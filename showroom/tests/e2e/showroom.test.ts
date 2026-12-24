@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium, devices, type Browser, type Page } from 'playwright'
+import { SECTIONS } from '../../src/design.ts'
 
 const PORT = 8791, URL = `http://localhost:${PORT}/`, PASSWORD = 'essai-local-123'
 const state = mkdtempSync(join(tmpdir(), 'showroom-')), env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }
@@ -74,7 +75,8 @@ test('the owner photographs a tile and a customer sees it from its QR code', asy
   assert.match(await customer.innerText('.current'), /Rouge/)
   const [r, g, b] = await colour(customer, .5, .62) as [number, number, number]
   assert.ok(r > g * 1.5 && r > b * 1.5, `the wall is red: ${[r, g, b]}`)
-  await customer.click('.panel >> text=Sans'); const [r2, g2] = await colour(customer, .5, .62) as [number, number, number]
+  for (const z of ['Murs', 'Douche']) { await customer.click(`.zones >> text="${z}"`); await customer.click('.strip >> text="Sans"') }
+  const [r2, g2] = await colour(customer, .5, .62) as [number, number, number]
   assert.ok(Math.abs(r2 - g2) < 30, 'without tiles the wall is painted')
   await customer.click('.tile:has-text("Rouge")'); await customer.click('text=Envoyer')
   await customer.locator('.lines input').first().fill('10')
@@ -86,12 +88,37 @@ test('the owner photographs a tile and a customer sees it from its QR code', asy
   assert.match(await seller.innerText('.current'), /Rouge/)
 })
 
-test('every room opens and fits the phone', async () => {
+test('chosen tiles stay when the customer compares models of the same room', async () => {
+  const p = await phone(); await p.goto(`${URL}#p=cuisine-en-l`); await settled(p)
+  await p.click('.zones >> text=Crédence'); await p.click('.strip >> text="Sans"'); await p.click('.models >> text=Bleue'); await settled(p)
+  await p.waitForURL(/p=cuisine-bleue/); assert.doesNotMatch(p.url(), /mur2=/)
+  await p.click('.rooms >> text="Salon"'); await settled(p); await p.waitForURL(/p=salon&.*mur2=/)
+})
+
+test('the customer changes the colours of the kitchen, and they follow to another kitchen and to the seller', async () => {
+  const p = await phone(); await p.goto(`${URL}#p=cuisine-en-l`); await settled(p)
+  const before = await colour(p, .55, .7) as [number, number, number]
+  // A tap on a cupboard opens its colours.
+  const box = (await p.locator('.view canvas').boundingBox())!
+  await p.touchscreen.tap(box.x + box.width * .55, box.y + box.height * .7); assert.match(await p.innerText('.current'), /Meubles bas/)
+  await p.click('.panel >> text="Bordeaux"'); const [r, g, b] = await colour(p, .55, .7) as [number, number, number]
+  assert.ok(before[1] > before[0] && r > g * 1.4 && r > b * 1.2, `from green to red: ${before} ${[r, g, b]}`)
+  await p.click('text="Plan de travail"'); await p.click('text="Marbre blanc"'); await p.waitForURL(/m=10\.0\.2/)
+  await p.click('.models >> text="Sur jardin"'); await settled(p); await p.waitForURL(/p=cuisine-jardin.*m=10\.0\.2/)
+  assert.equal(await p.locator('text="Meubles hauts"').count(), 0, 'this kitchen has no upper cupboards')
+  await p.click('text=Envoyer'); const message = decodeURIComponent((await p.getAttribute('dialog a.primary', 'href'))!)
+  assert.match(message, /Meubles bas : Bordeaux\n• Plan de travail : Marbre blanc/); assert.match(message, /m=10\.0\.2/)
+})
+
+test('every model of every room opens and fits the phone', async () => {
   const p = await phone(); await p.goto(URL); await settled(p)
-  for (const name of ['Cuisine', 'Salon', 'Jardin', 'Balcon', 'Salle de bain']) {
-    await p.click(`.rooms >> text=${name}`); await settled(p)
-    assert.equal(await p.locator('.bad').count(), 0, name)
-    const [r, g, b] = await colour(p, .5, .5) as [number, number, number]; assert.ok(r + g + b > 40, `${name} is drawn`)
+  for (const s of SECTIONS) {
+    await p.click(`.rooms >> text="${s.name}"`); await settled(p)
+    for (const m of s.models) {
+      if (s.models.length > 1) { await p.click(`.models >> text="${m.name}"`); await settled(p) }
+      assert.equal(await p.locator('.bad').count(), 0, m.id)
+      const [r, g, b] = await colour(p, .5, .5) as [number, number, number]; assert.ok(r + g + b > 40, `${m.id} is drawn`)
+    }
   }
   assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   assert.deepEqual(errors, [])

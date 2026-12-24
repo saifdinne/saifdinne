@@ -3,12 +3,41 @@ import type { Tile } from './tiles.ts'
 import type { Laying, Zone } from './viewer.ts'
 
 export interface Choice { ref: string; laying: Laying; joint: number }
-export interface Design { room: string; sol: Choice | null; mur: Choice | null; mur2: Choice | null; height: number; paint: number }
+/** Kitchen fittings, as indexes into FRONTS (lower and upper cupboards) and WORKTOPS. */
+export interface Fittings { bas: number; haut: number; plan: number }
+export interface Design { room: string; sol: Choice | null; mur: Choice | null; mur2: Choice | null; height: number; paint: number; meubles: Fittings | null }
 
-export const ROOMS = [
-  { id: 'salle-de-bain', name: 'Salle de bain' }, { id: 'cuisine', name: 'Cuisine' }, { id: 'salon', name: 'Salon' },
-  { id: 'patio', name: 'Jardin' }, { id: 'balcon', name: 'Balcon' },
+export const FRONTS = [
+  { name: 'Vert sauge', color: '#84937e' }, { name: 'Argile', color: '#c49579' }, { name: 'Sable', color: '#cbb695' }, { name: 'Bleu gris', color: '#738b9b' }, { name: 'Crème', color: '#ddd4c4' },
+  { name: 'Blanc', color: '#edebe5' }, { name: 'Gris perle', color: '#b9b8b3' }, { name: 'Taupe', color: '#8f8072' }, { name: 'Vert olive', color: '#686b45' }, { name: 'Bleu nuit', color: '#46526a' }, { name: 'Bordeaux', color: '#6e3035' }, { name: 'Anthracite', color: '#3d3f42' },
 ]
+/** Worktops are laid from a picture; `w` and `h` are its size in metres. */
+export const WORKTOPS = [
+  { name: 'Bois chêne', image: 'carreaux/chene.webp', w: 1.2, h: 0.2 }, { name: 'Travertin', image: 'carreaux/travertin.webp', w: 1, h: 1 }, { name: 'Marbre blanc', image: 'carreaux/marbre-blanc.webp', w: 0.9, h: 1.8 },
+  { name: 'Granito', image: 'carreaux/granito.webp', w: 0.8, h: 0.8 }, { name: 'Béton', image: 'carreaux/beton.webp', w: 1.2, h: 1.2 }, { name: 'Ardoise', image: 'carreaux/ardoise.webp', w: 1, h: 1 },
+]
+
+/** A model of a room. `start` holds the example tiles it opens with: walls, second surface, floor. */
+export interface Model { id: string; name: string; start: [string | null, string | null, string | null]; meubles?: Fittings }
+export const SECTIONS: { id: string; name: string; models: Model[] }[] = [
+  { id: 'salle-de-bain', name: 'Salle de bain', models: [
+    { id: 'salle-de-bain', name: 'Médina', start: ['EX-01', 'EX-07', 'EX-11'] } ] },
+  { id: 'cuisine', name: 'Cuisine', models: [
+    { id: 'cuisine-en-l', name: 'En L', start: [null, 'EX-07', 'EX-14'], meubles: { bas: 0, haut: 0, plan: 0 } },
+    { id: 'cuisine-jardin', name: 'Sur jardin', start: [null, 'EX-05', 'EX-11'], meubles: { bas: 1, haut: 1, plan: 1 } },
+    { id: 'cuisine-en-u', name: 'En U', start: [null, 'EX-07', 'EX-12'], meubles: { bas: 2, haut: 2, plan: 0 } },
+    { id: 'cuisine-bleue', name: 'Bleue', start: [null, 'EX-03', 'EX-11'], meubles: { bas: 3, haut: 3, plan: 0 } },
+    { id: 'cuisine-banquette', name: 'Banquette', start: [null, 'EX-08', 'EX-14'], meubles: { bas: 4, haut: 4, plan: 1 } } ] },
+  { id: 'salon', name: 'Salon', models: [
+    { id: 'salon', name: 'Médina', start: ['EX-02', 'EX-02', 'EX-10'] } ] },
+  { id: 'jardin', name: 'Jardin', models: [
+    { id: 'patio', name: 'Médina', start: ['EX-04', 'EX-02', 'EX-13'] } ] },
+  { id: 'balcon', name: 'Balcon', models: [
+    { id: 'balcon', name: 'Sidi Bou', start: ['EX-05', 'EX-05', 'EX-12'] } ] },
+]
+export const sectionOf = (room: string) => SECTIONS.find(s => s.models.some(m => m.id === room)) ?? SECTIONS[0]!
+export const modelOf = (room: string) => sectionOf(room).models.find(m => m.id === room) ?? SECTIONS[0]!.models[0]!
+export const roomName = (room: string) => { const s = sectionOf(room); return s.models.length > 1 ? `${s.name}, modèle ${modelOf(room).name}` : s.name }
 export const JOINTS = [
   { name: 'Blanc', color: '#e9e5dc' }, { name: 'Beige', color: '#c9b899' }, { name: 'Gris', color: '#94928d' }, { name: 'Anthracite', color: '#45464a' },
 ]
@@ -28,16 +57,18 @@ function choiceIn(s: string | undefined): Choice | null {
 
 export function toHash(d: Design): string {
   const z = (['sol', 'mur', 'mur2'] as Zone[]).flatMap(k => { const c = d[k]; return c ? [`${k}=${choiceOut(c)}`] : [] })
-  return `#${[`p=${d.room}`, ...z, `h=${d.height}`, `c=${d.paint}`].join('&')}`
+  return `#${[`p=${d.room}`, ...z, `h=${d.height}`, `c=${d.paint}`, ...(d.meubles ? [`m=${d.meubles.bas}.${d.meubles.haut}.${d.meubles.plan}`] : [])].join('&')}`
 }
 
 export function fromHash(hash: string): Partial<Design> & { tile?: string } {
   const q = new Map(hash.replace(/^#/, '').split('&').map(p => { const i = p.indexOf('='); return [p.slice(0, i), p.slice(i + 1)] as [string, string] }))
   const out: Partial<Design> & { tile?: string } = {}
-  const p = q.get('p'); if (ROOMS.some(r => r.id === p)) out.room = p!
+  const p = q.get('p'); if (p && SECTIONS.some(s => s.models.some(m => m.id === p))) out.room = p
   for (const z of ['sol', 'mur', 'mur2'] as Zone[]) { const c = choiceIn(q.get(z)); if (c) out[z] = c }
   const h = Number(q.get('h')); if (q.has('h') && [0, 1, 2].includes(h)) out.height = h
   const c = Number(q.get('c')); if (q.has('c') && PAINTS[c]) out.paint = c
+  const [bas, haut, plan] = (q.get('m') ?? '').split('.').map(Number)
+  if (FRONTS[bas!] && FRONTS[haut!] && WORKTOPS[plan!]) out.meubles = { bas: bas!, haut: haut!, plan: plan! }
   const t = q.get('carreau'); if (t) try { out.tile = decodeURIComponent(t) } catch { /* a damaged link opens the plain room */ }
   return out
 }

@@ -5,10 +5,14 @@
 export type Zone = 'sol' | 'mur' | 'mur2'
 export const ZONES: Zone[] = ['sol', 'mur', 'mur2']
 
+/** Kitchen fittings that take a colour: lower cupboards, upper cupboards, worktop. */
+export type Part = 'bas' | 'haut' | 'plan'
+export interface PartColors { bas: string; haut: string; plan: { image: string; w: number; h: number } }
+
 interface Surface { axis: 'x' | 'y' | 'z'; pos: number; face: number; u: [number, number]; z: [number, number]; group: Zone; arch?: number[] }
 export interface Room {
   id: string; title: string; second: string; camera: [number, number, number]; yaw: number; pitch: number
-  heights: number[]; surfaces: Surface[]; mirrors: Omit<Surface, 'group'>[]
+  heights: number[]; parts?: Part[]; surfaces: Surface[]; mirrors: Omit<Surface, 'group'>[]
 }
 
 export interface Covering {
@@ -32,13 +36,14 @@ in vec2 p; out vec2 q; void main(){ q = p; gl_Position = vec4(p, 0., 1.); }`
 const FRAG = `#version 300 es
 precision highp float; precision highp int;
 in vec2 q; out vec4 o;
-uniform sampler2D base, refl, mask, t0, t1, t2;
+uniform sampler2D base, refl, mask, t0, t1, t2, parts, top;
 uniform mat3 view; uniform vec2 tanF, px; uniform vec3 cam;
 uniform int n; uniform vec4 sA[${MAX}], sR[${MAX}], sH[${MAX}];
 uniform vec4 mA, mR; uniform int mirrors;
 uniform vec4 size[3];    // tile width and height, joint, laying
 uniform vec4 look[3];    // gloss, reflection blur, motif, tile present
 uniform vec3 joint[3], mean[3]; uniform vec3 paint; uniform float wallTop;
+uniform vec3 front[2]; uniform vec2 topSize; uniform bool fitted;
 const float PI = 3.14159265, ALB = .75;
 
 vec2 pano(vec3 d){ return vec2(atan(d.x, d.y) / (2. * PI) + .5, .5 - asin(clamp(d.z, -1., 1.)) / PI); }
@@ -143,6 +148,15 @@ void main(){
     for (int k = 0; k < n; k++){ float h = cut(sA[k], sR[k], sH[k], p, r); if (h > 0. && h < best){ best = h; j = k; } }
     if (j >= 0) col = mix(col, col * shade(j, from, r, rx, ry, tm + best, g) / ALB, m.g);
   }
+  if (fitted){                         // cupboards and worktop are pictured in neutral grey and coloured here
+    vec3 f = textureLod(parts, e, 0.).rgb;
+    if (f.r + f.g > .02) col *= mix(vec3(1.), front[0] / .5, f.r) * mix(vec3(1.), front[1] / .5, f.g);
+    if (f.b > .02){
+      vec3 nX = normalize(dX), nY = normalize(dY); float z = .89 - cam.z;
+      vec2 p = d.xy * z / min(d.z, -.02), ux = nX.xy * z / min(nX.z, -.02) - p, uy = nY.xy * z / min(nY.z, -.02) - p;
+      col *= mix(vec3(1.), textureGrad(top, (cam.xy + p) / topSize, ux / topSize, uy / topSize).rgb / ALB, f.b);
+    }
+  }
   col = tone(col * 1.06);
   o = vec4(mix(col * 12.92, 1.055 * pow(max(col, 0.), vec3(1. / 2.4)) - .055, step(.0031308, col)), 1.);
 }`
@@ -171,12 +185,18 @@ function average(im: HTMLImageElement): number[] {
   return s
 }
 
+/** The map of the fittings at a size that is quick to read back. */
+function smallCopy(im: HTMLImageElement): ImageData {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 512
+  const x = c.getContext('2d', { willReadFrequently: true })!; x.drawImage(im, 0, 0, 1024, 512); return x.getImageData(0, 0, 1024, 512)
+}
+
 const AXIS = { x: 0, y: 1, z: 2 }, FINISH = { brillant: [1, 0], satine: [0.55, 2.5], mat: [0.12, 4] }
 const LAYING = { droite: 0, decalee: 1, diagonale: 2 }, MOTIF = { identique: 0, rosace: 1, varie: 2 }
 
 export class Viewer {
   yaw = 0; pitch = 0; fov = 1.25
-  onTap: (zone: Zone) => void = () => {}
+  onTap: (place: Zone | Part) => void = () => {}
   onMove: () => void = () => {}
   room: Room | null = null
   private canvas: HTMLCanvasElement
@@ -190,6 +210,7 @@ export class Viewer {
   private roomImages: HTMLImageElement[] = []
   private asked: Partial<Record<Zone, string>> = {}
   private wallTop = 9; private paint = '#f2ede2'
+  private fittings: PartColors | null = null; private topImage: HTMLImageElement | null = null; private partMap: ImageData | null = null
   private frame = 0; private speed = 0; private off = new AbortController()
   private seen: ResizeObserver
 
@@ -217,12 +238,12 @@ export class Viewer {
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
     const l = gl.getAttribLocation(p, 'p'); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 2, gl.FLOAT, false, 0, 0)
     this.at.clear(); this.tex = {}
-    ;['base', 'refl', 'mask', 't0', 't1', 't2'].forEach((n, i) => gl.uniform1i(this.u(n), i))
+    ;['base', 'refl', 'mask', 't0', 't1', 't2', 'parts', 'top'].forEach((n, i) => gl.uniform1i(this.u(n), i))
   }
 
   private restore() {
     this.setup()
-    if (this.roomImages.length) this.uploadRoom()
+    this.uploadTop(); if (this.roomImages.length) this.uploadRoom()
     for (const z of ZONES) { const c = this.covers[z], im = c && this.images.get(c.image); if (im) this.uploadTile(z, im) }
     this.draw()
   }
@@ -232,14 +253,14 @@ export class Viewer {
     return this.at.get(name)!
   }
 
-  private upload(name: string, unit: number, im: HTMLImageElement, srgb: boolean, mips: boolean, wrap: number) {
+  private upload(name: string, unit: number, im: HTMLImageElement, srgb: boolean, mips: boolean, wrap: number, wrapT: number = this.gl.CLAMP_TO_EDGE) {
     const gl = this.gl
     gl.activeTexture(gl.TEXTURE0 + unit)
     if (this.tex[name]) gl.deleteTexture(this.tex[name])
     gl.bindTexture(gl.TEXTURE_2D, this.tex[name] = gl.createTexture())
     gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, im)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapT)
     if (mips) {
       gl.generateMipmap(gl.TEXTURE_2D)
       const an = gl.getExtension('EXT_texture_filter_anisotropic')
@@ -250,6 +271,8 @@ export class Viewer {
   private uploadRoom() {
     const gl = this.gl, room = this.room!, [b, r, m] = this.roomImages as [HTMLImageElement, HTMLImageElement, HTMLImageElement]
     this.upload('base', 0, b, false, false, gl.REPEAT); this.upload('refl', 1, r, false, true, gl.REPEAT); this.upload('mask', 2, m, false, false, gl.REPEAT)
+    if (this.roomImages[3]) this.upload('parts', 6, this.roomImages[3], false, false, gl.REPEAT)
+    gl.uniform1i(this.u('fitted'), this.roomImages[3] ? 1 : 0)
     const s = room.surfaces, flat = (f: (x: Surface) => number[]) => new Float32Array(s.flatMap(f))
     gl.uniform1i(this.u('n'), s.length); gl.uniform3fv(this.u('cam'), room.camera)
     gl.uniform4fv(this.u('sA'), flat(x => [AXIS[x.axis], x.pos, x.face, ZONES.indexOf(x.group)]))
@@ -260,9 +283,10 @@ export class Viewer {
 
   async setRoom(room: Room, folder: string) {
     this.wanted = room.id
-    const images = await Promise.all(['base', 'refl', 'mask'].map(k => loadImage(`${folder}/${room.id}-${k}.webp`)))
+    const images = await Promise.all(['base', 'refl', 'mask', ...(room.parts ? ['parts'] : [])].map(k => loadImage(`${folder}/${room.id}-${k}.webp`)))
     if (this.wanted !== room.id || this.off.signal.aborted) return
     this.room = room; this.roomImages = images; this.yaw = room.yaw; this.pitch = room.pitch; this.speed = 0
+    this.partMap = images[3] ? smallCopy(images[3]) : null
     this.uploadRoom(); this.draw()
   }
   private wanted = ''
@@ -282,6 +306,16 @@ export class Viewer {
     }
     this.covers[z] = c; this.draw()
   }
+
+  /** Colours of the kitchen fittings. Rooms without any ignore them. */
+  async setFittings(f: PartColors | null) {
+    this.fittings = f; this.draw(); if (!f) return
+    const im = this.images.get(f.plan.image) ?? await loadImage(f.plan.image); this.images.set(f.plan.image, im)
+    if (this.fittings !== f || this.off.signal.aborted) return
+    this.topImage = im; this.uploadTop(); this.draw()
+  }
+
+  private uploadTop() { if (this.topImage) this.upload('top', 7, this.topImage, true, true, this.gl.MIRRORED_REPEAT, this.gl.MIRRORED_REPEAT) }
 
   setWalls(top: number, paint: string) { this.wallTop = top; this.paint = paint; this.draw() }
 
@@ -308,7 +342,8 @@ export class Viewer {
     gl.viewport(0, 0, w, h)
     gl.uniformMatrix3fv(this.u('view'), false, this.basis()); gl.uniform2fv(this.u('tanF'), this.tans()); gl.uniform2f(this.u('px'), 2 / w, 2 / h)
     gl.uniform1f(this.u('wallTop'), this.wallTop); gl.uniform3fv(this.u('paint'), linear(this.paint))
-    const get = (z: Zone) => this.covers[z]
+    const get = (z: Zone) => this.covers[z], fit = this.fittings
+    gl.uniform3fv(this.u('front'), fit ? [...linear(fit.bas), ...linear(fit.haut)] : [.5, .5, .5, .5, .5, .5]); gl.uniform2f(this.u('topSize'), fit?.plan.w ?? 1, fit?.plan.h ?? 1)
     gl.uniform4fv(this.u('size'), ZONES.flatMap(z => { const k = get(z); return k ? [k.w / 100, k.h / 100, k.jointMm / 1000, LAYING[k.laying]] : [1, 1, 0.002, 0] }))
     gl.uniform4fv(this.u('look'), ZONES.flatMap(z => { const k = get(z); return k ? [...FINISH[k.finish], MOTIF[k.motif], 1] : [0, 0, 0, 0] }))
     gl.uniform3fv(this.u('joint'), ZONES.flatMap(z => linear(get(z)?.jointColor ?? '#cccccc')))
@@ -317,12 +352,18 @@ export class Viewer {
     this.onMove()
   }
 
-  /** The surface group under a point of the canvas, if it can be tiled there. */
-  zoneAt(x: number, y: number): Zone | null {
+  /** The kitchen fitting or the tiled surface under a point of the canvas. */
+  zoneAt(x: number, y: number): Zone | Part | null {
     const room = this.room; if (!room) return null
     const b = this.canvas.getBoundingClientRect(), [tx, ty] = this.tans(), m = this.basis()
     const v = [((x - b.left) / b.width * 2 - 1) * tx, 1, (1 - (y - b.top) / b.height * 2) * ty]
     const d = [0, 1, 2].map(r => m[r]! * v[0]! + m[r + 3]! * v[1]! + m[r + 6]! * v[2]!)
+    const f = this.partMap
+    if (f) {
+      const px = Math.floor((Math.atan2(d[0]!, d[1]!) / (2 * Math.PI) + .5) * f.width) % f.width, py = Math.min(f.height - 1, Math.floor((.5 - Math.asin(d[2]! / Math.hypot(...d)) / Math.PI) * f.height))
+      const c = f.data.subarray((py * f.width + px) * 4, (py * f.width + px) * 4 + 3), k = c.findIndex(v => v > 127)
+      if (k >= 0) return (['bas', 'haut', 'plan'] as Part[])[k]!
+    }
     let best = 1e9, zone: Zone | null = null
     for (const s of room.surfaces) {
       const i = AXIS[s.axis], k = d[i]!; if (k * s.face >= 0) continue

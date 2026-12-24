@@ -1,6 +1,4 @@
-"""The five rooms. Run with:  python rooms.py <output folder> [room ...] [--draft | --geometry]
-Needs Blender's Python module: pip install bpy pillow"""
-import sys
+"""The traditional model of each room, in the manner of the médina and Sidi Bou Saïd."""
 from kit import *
 
 pi = math.pi
@@ -122,93 +120,6 @@ def salle_de_bain():
     area((0, .1, 2.86), (0, .1, 0), 2.2, 1.8, 26, (1, .95, .88))
     world((.35, .55, .95), (.8, .88, 1), 1.2); sun((.72, -.12, -.62), 5)
     return dict(cam=(-.02, -.72, 1.5), yaw=.0, title='Salle de bain', second='Douche', heights=[1.2, 2.1, 2.9])
-
-
-def cuisine():
-    x0, x1, y0, y1, h = -2.1, 2.1, -1.8, 1.9, 2.95
-    floor(x0, x1, y0, y1)
-    nich = [arch_points(c, .2, 1.98, .2, 1.62) for c in (1.05, 1.62)]
-    wall('y', y1, -1, x0, x1, h, nich, group='mur2')
-    wall('x', x0, 1, y0, y1, h, [rect_points(.15, 1.25, 1.12, 2.25)])
-    wall('x', x1, -1, y0, y1, h)
-    wall('y', y0, 1, x0, x1, h, [arch_points(.9, .47, 1.65, .47)])
-    beams(x0, x1, y0, y1, h, 7, 'y')
-    studded_door('y', y0 - .05, 1, .9, .47, 2.12)
-    for c in (1.05, 1.62): box(c - .22, c + .22, y1 + .14, y1 + .16, 1.55, 2.25, 'lime', 0); box(c - .2, c + .2, y1, y1 + .15, 1.6, 1.62, 'marble', 0)
-    window('x', x0, 1, .15, 1.25, 1.12, 2.25, light=110)
-    # Masonry worktops with marble, along the back and the window
-    top, d = .88, .62
-    box(x0, x1, y1 - d + .04, y1, .1, top - .04, 'lime', .006); box(x0, x0 + d - .04, -.9, y1 - d + .04, .1, top - .04, 'lime', .006)
-    box(x0, x1, y1 - d + .1, y1, 0, .1, 'black', 0); box(x0, x0 + d - .1, -.86, y1, 0, .1, 'black', 0)
-    ck0, ck1 = -.08, .52                                # cooker
-    box(x0, ck0, y1 - d, y1, top - .04, top, 'marble', .007); box(ck1, x1, y1 - d, y1, top - .04, top, 'marble', .007)
-    box(x0, x0 + d, -.94, y1 - d, top - .04, top, 'marble', .007)
-    for a, b in [(-1.46, -1.0), (-1.0, -.54), (-.54, -.1), (.55, 1.05), (1.05, 1.55), (1.55, 2.05)]: carved_door('y', y1 - d + .04, -1, a, b, .14, .8, 'blue')
-    for k in range(4): carved_door('x', x0 + d - .04, 1, -.86 + k * .52, -.36 + k * .52, .14, .8, 'blue')
-    box(ck0, ck1, y1 - d - .01, y1 - .02, .06, top + .01, 'steel', .01); box(ck0 + .06, ck1 - .06, y1 - d - .02, y1 - d, .25, .66, 'black', .01)
-    tube([(ck0 + .08, y1 - d - .05, .71), (ck1 - .08, y1 - d - .05, .71)], .009, 'chrome')
-    for k in range(5): cyl((ck0 + .1 + k * .1, y1 - d - .03, .8), .018, .03, 'black', 'y')
-    box(ck0 + .02, ck1 - .02, y1 - d + .02, y1 - .05, top + .01, top + .02, 'black')
-    for bx in (ck0 + .16, ck1 - .16):
-        for by in (y1 - .46, y1 - .2):
-            cyl((bx, by, top + .03), .04, .02, 'iron')
-            for a in (0, pi / 2): tube([(bx - .1 * math.cos(a), by - .1 * math.sin(a), top + .05), (bx + .1 * math.cos(a), by + .1 * math.sin(a), top + .05)], .005, 'iron')
-    # Couscoussier on the fire
-    px, py = ck0 + .16, y1 - .2
-    lathe([(.09, 0), (.125, .03), (.13, .1), (.1, .16), (.105, .165), (.13, .25), (.135, .28), (.125, .285), (.09, .32), (.03, .345), (.012, .35), (.014, .38), (.001, .385)], 'copper', (px, py, top + .056))
-    for s in (-1, 1): tube([(px + s * .125, py, top + .13), (px + s * .165, py, top + .14), (px + s * .125, py, top + .17)], .006, 'copper')
-    # Plastered hood on a wooden lintel
-    hx0, hx1 = ck0 - .22, ck1 + .22
-    loft([(0, 0, 1.72, (hx1 - hx0) / 2, .29, 14), (0, .0, 1.86, (hx1 - hx0) / 2, .29, 14), (0, .06, 2.2, .3, .21, 8), (0, .08, h, .24, .19, 8)], 'lime', ((hx0 + hx1) / 2, y1 - .29, 0))
-    box(hx0 - .03, hx1 + .03, y1 - .61, y1, 1.65, 1.74, 'olive', .008)
-    for k, c in enumerate(['glaze blue', 'glaze yellow', 'glaze green']): lathe([(.03, 0), (.06, .02), (.075, .05), (.071, .05), (.05, .02), (.001, .012)], c, (hx0 + .12 + k * .2, y1 - .56, 1.74))
-    # Copper pans on a rail
-    tube([(-1.35, y1 - .03, 1.62), (-.42, y1 - .03, 1.62)], .008, 'brass')
-    for k, r in enumerate((.12, .10, .085, .07)):
-        cx = -1.22 + k * .23
-        tube([(cx, y1 - .035, 1.63), (cx, y1 - .035, 1.45)], .007, 'iron')
-        o = lathe([(r * .9, 0), (r, .05), (r * 1.02, .055), (r * .95, .05), (r * .85, .006), (.001, .006)], 'copper', (cx, y1 - .065, 1.45 - r)); o.rotation_euler = (pi / 2, 0, 0); o.location.y = y1 - .02
-    # Stone sink under the window
-    box(x0 + .1, x0 + .5, .35, 1.0, top - .02, top + .004, 'marble', .01); box(x0 + .15, x0 + .45, .4, .95, top - .01, top + .0055, 'black', .04)
-    p = (x0 + .1, .68, top)
-    tube([p, (p[0], p[1], 1.12), (p[0] + .05, p[1], 1.2), (p[0] + .18, p[1], 1.2), (p[0] + .2, p[1], 1.13)], .012, 'brass')
-    # Pottery, oil, bread, fruit
-    for (x, y, m, s) in [(1.05, y1 + .07, 'glaze yellow', .5), (1.62, y1 + .07, 'glaze green', .5)]: jar(x, y, 1.62, s, m)
-    jar(1.86, y1 - .24, top, .72, 'terracotta'); jar(1.58, y1 - .2, top, .5, 'glaze green')
-    lathe([(.09, 0), (.17, .04), (.21, .09), (.2, .09), (.15, .04), (.001, .015)], 'glaze blue', (.95, y1 - .32, top))
-    for k in range(7): a = k * .9; ball((.95 + .09 * math.cos(a) * (k > 0), y1 - .32 + .09 * math.sin(a) * (k > 0), top + .08 + .05 * (k == 0)), .042, 'orange')
-    lathe([(.035, 0), (.038, .02), (.036, .16), (.013, .21), (.014, .25), (.001, .25)], mat('huile', (.25, .2, .02), .08, coat=.5), (-.32, y1 - .15, top)); lathe([(.03, 0), (.034, .02), (.03, .14), (.012, .18), (.013, .21), (.001, .21)], 'glaze white', (-.43, y1 - .16, top))
-    box(-1.2, -.75, y1 - .5, y1 - .2, top, top + .022, 'olive', .01)
-    loft([(0, 0, 0, .12, .11, 2), (0, 0, .03, .135, .125, 2), (0, 0, .055, .11, .1, 2), (0, 0, .062, .05, .05, 2)], mat('pain', (.58, .33, .13), .85, bump=(40, .5)), (-.98, y1 - .35, top + .022))
-    # Garlands of red peppers by the hood
-    for gx in (hx1 + .1, hx0 - .1):
-        rng = np.random.default_rng(int(abs(gx) * 100)); tube([(gx, y1 - .03, 1.72), (gx, y1 - .04, 1.2)], .004, 'straw')
-        for k in range(46):
-            a = rng.uniform(-1.4, 1.4); z = 1.68 - k * .0105; l = .075
-            e = (gx + l * math.sin(a), y1 - .05 - .035 * math.cos(a), z - .045)
-            tube([(gx, y1 - .04, z), ((gx + e[0]) / 2, y1 - .06, z - .01), e], .0085, 'pepper')
-    # Plate shelf on the right wall
-    for z in (1.5, 1.95):
-        box(x1 - .2, x1, -.75, .95, z, z + .035, 'olive', .006)
-        for k in range(5):
-            c = ['glaze blue', 'glaze white', 'glaze green', 'glaze yellow', 'glaze blue'][(k + (z > 1.7) * 2) % 5]
-            o = lathe([(.05, 0), (.125, .015), (.123, .02), (.07, .01), (.001, .008)], c, (0, 0, 0)); o.rotation_euler = (0, -pi / 2 + .16, 0); o.location = (x1 - .035, -.58 + k * .34, z + .16)
-    # Table and stools
-    tx, ty = 1.25, .1
-    cyl((tx, ty, .74), .46, .035, 'olive', n=72); lathe([(.2, 0), (.2, .03), (.05, .08), (.045, .4), (.07, .6), (.16, .725)], 'wood', (tx, ty, 0))
-    tea_tray(tx, ty, .758)
-    for a in (2.6, 4.4, .5):
-        sx, sy = tx + .74 * math.cos(a), ty + .74 * math.sin(a)
-        cyl((sx, sy, .455), .17, .03, 'straw')
-        for b in range(4): c = b * pi / 2 + .5; tube([(sx + .12 * math.cos(c), sy + .12 * math.sin(c), .45), (sx + .17 * math.cos(c), sy + .17 * math.sin(c), 0)], .014, 'wood')
-    # Tall dresser on the left, behind
-    box(x0, x0 + .5, -1.72, -1.0, 0, 2.1, 'wood', .01)
-    for k in range(2):
-        carved_door('x', x0 + .5, 1, -1.70 + k * .34, -1.36 + k * .34, .1, .95, 'wood'); carved_door('x', x0 + .5, 1, -1.70 + k * .34, -1.36 + k * .34, 1.0, 2.0, 'wood')
-    lantern(.0, .35, 2.1, h, .9); lantern(tx, ty, 1.95, h, .9)
-    area((0, .1, 2.8), (0, .1, 0), 2.8, 2.4, 45, (1, .95, .88))
-    world((.35, .55, .95), (.8, .88, 1), 1.2); sun((.70, .10, -.55), 5)
-    return dict(cam=(.0, -.62, 1.52), yaw=-.0, title='Cuisine', second='Crédence', heights=[1.6, 2.2, 2.95])
 
 
 def salon():
@@ -382,13 +293,4 @@ def balcon():
     return dict(cam=(-.35, -.35, 1.55), yaw=1.1, pitch=-.2, title='Balcon', second='Muret', heights=[.42, 1.2, 3.5], exposure=.8)
 
 
-ROOMS = [salle_de_bain, cuisine, salon, patio, balcon]
-
-if __name__ == '__main__':
-    args = [a for a in sys.argv[1:] if not a.startswith('--')]; draft = '--draft' in sys.argv
-    out, names = os.path.abspath(args[0]), args[1:]
-    for f in ROOMS:
-        if names and f.__name__ not in names: continue
-        reset(); k = f()
-        shoot(f.__name__.replace('_', '-'), out=out, width=1536 if draft else 4096, samples=24 if draft else 20,
-              only_geometry='--geometry' in sys.argv, **k)
+ROOMS = [salle_de_bain, salon, patio, balcon]
