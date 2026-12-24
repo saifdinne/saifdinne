@@ -379,7 +379,7 @@ def balcon():
     v = [(x, 3300, -20) for x in xs] + [(x, 3300, -20 + max(0, a)) for x, a in zip(xs, e)]
     mesh(v, [(i, i + 1, i + 161, i + 160) for i in range(159)], 'hill')
     world((.10, .27, .70), (.62, .77, .93), 1.1, ((.92, .96, 1), 1.25)); sun((.42, -.50, -.62), 2.7)
-    return dict(cam=(-.35, -.35, 1.55), yaw=.35, title='Balcon', second='Muret', heights=[.42, 1.2, 3.5], exposure=.8)
+    return dict(cam=(-.35, -.35, 1.55), yaw=1.35, pitch=-.2, title='Balcon', second='Muret', heights=[.42, 1.2, 3.5], exposure=.8)
 
 
 ROOMS = [salle_de_bain, cuisine, salon, patio, balcon]
