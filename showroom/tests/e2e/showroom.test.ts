@@ -92,7 +92,7 @@ test('chosen tiles stay when the customer compares models of the same room', asy
   const p = await phone(); await p.goto(`${URL}#p=cuisine-en-l`); await settled(p)
   await p.click('.zones >> text=Crédence'); await p.click('.strip >> text="Sans"'); await p.click('.models >> text=Bleue'); await settled(p)
   await p.waitForURL(/p=cuisine-bleue/); assert.doesNotMatch(p.url(), /mur2=/)
-  await p.click('.rooms >> text="Salon"'); await settled(p); await p.waitForURL(/p=salon&.*mur2=/)
+  await p.click('.rooms >> text="Salon"'); await settled(p); await p.waitForURL(/p=salon-villa&.*mur2=/)
 })
 
 test('the customer changes the colours of the kitchen, and they follow to another kitchen and to the seller', async () => {

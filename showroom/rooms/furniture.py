@@ -35,6 +35,7 @@ MORE.update({
     'grey cloth': dict(color=(.27, .265, .26), rough=1, bump=(160, .3)),
     'sand cloth': dict(color=(.52, .43, .32), rough=1, bump=(160, .3)),
     'green cloth': dict(color=(.075, .13, .085), rough=1, bump=(160, .3)),
+    'sage cloth': dict(color=(.25, .31, .22), rough=1, bump=(160, .3)),
     'rust cloth': dict(color=(.38, .13, .055), rough=1, bump=(160, .3)),
     'night cloth': dict(color=(.035, .06, .11), rough=1, bump=(160, .3)),
     'tan leather': dict(color=(.34, .155, .065), rough=.5, bump=(60, .2)),

@@ -1,105 +1,7 @@
-"""The traditional model of each room, in the manner of the médina and Sidi Bou Saïd."""
+"""The traditional rooms, in the manner of the médina and Sidi Bou Saïd."""
 from kit import *
 
 pi = math.pi
-
-
-def window(axis, pos, face, u0, u1, z0, z1, out=.2, light=60, screen=None, bars=True, shutters=False):
-    """A daylit opening: soft light from outside, frame, glazing, and either a bellied grille or a wooden screen."""
-    um, zm = (u0 + u1) / 2, (z0 + z1) / 2
-    P = (lambda d, u, z: (u, pos + face * d, z)) if axis == 'y' else (lambda d, u, z: (pos + face * d, u, z))
-    area(P(-out - .25, um, zm + .1), P(2, um, zm - .5), u1 - u0, z1 - z0, light, (.92, .96, 1))
-    t = .045
-    stand(plate(rect_points(u0, u1, z0, z1), [rect_points(u0 + t, um - t / 2, z0 + t, z1 - t), rect_points(um + t / 2, u1 - t, z0 + t, z1 - t)], .04, M('blue')), axis, pos - face * out * .55, face, .04)
-    if screen: lattice(axis, pos - face * .05, u0, u1, z0, z1, screen, 'wood', w=.013)
-    elif bars: grille(axis, pos - face * (out + .01), -face, u0, u1, z0, z1)
-    a, b = P(-out, u0 - .02, z0 - .03), P(.03, u1 + .02, z0)
-    box(*sorted((a[0], b[0])), *sorted((a[1], b[1])), z0 - .03, z0, 'marble')
-    if shutters:
-        for s, u in ((-1, u0), (1, u1)):
-            w = (u1 - u0) / 2
-            c, d = P(.0, u, z0), P(.035, u + s * w, z1)
-            box(*sorted((c[0], d[0])), *sorted((c[1], d[1])), z0, z1, 'blue')
-            for k in range(12):
-                z = z0 + .06 + (z1 - z0 - .12) * k / 11
-                c, d = P(.03, u + s * .05, z), P(.05, u + s * (w - .05), z)
-                box(*sorted((c[0], d[0])), *sorted((c[1], d[1])), z - .012, z + .012, 'blue')
-
-
-def beams(x0, x1, y0, y1, z, n, along='x'):
-    """A painted ceiling on round beams."""
-    box(x0 - .1, x1 + .1, y0 - .1, y1 + .1, z, z + .1, 'ceiling', 0)
-    for i in range(n):
-        t = (i + .5) / n
-        if along == 'x': cyl(((x0 + x1) / 2, y0 + (y1 - y0) * t, z - .03), .055, x1 - x0, 'woodh', 'x')
-        else: cyl((x0 + (x1 - x0) * t, (y0 + y1) / 2, z - .03), .055, y1 - y0, 'woodh', 'y')
-
-
-def carved_door(axis, pos, face, u0, u1, z0, z1, m='wood', knob='brass'):
-    """A cupboard door with an arched panel."""
-    c, w = (u0 + u1) / 2, (u1 - u0) / 2 - .012
-    stand(plate(rect_points(u0 + .012, u1 - .012, z0 + .012, z1 - .012), [arch_points(c, w * .72, z1 - .06 - w * .72, w * .72, z0 + .07)], .022, M(m)), axis, pos + face * .022, face, .022)
-    stand(plate(rect_points(u0 + .012, u1 - .012, z0 + .012, z1 - .012), [], .01, M(m)), axis, pos + face * .006, face, .01)
-    P = (lambda u, z, d: (u, pos + face * d, z)) if axis == 'y' else (lambda u, z, d: (pos + face * d, u, z))
-    ball(P(u1 - .035, (z0 + z1) / 2, .035), .012, knob)
-    r = w * .42; zc = z0 + .07 + (z1 - z0) * .36
-    for k in range(4):                                  # an eight-pointed star in relief
-        a = k * pi / 4
-        tube([P(c - r * math.cos(a), zc - r * math.sin(a), .012), P(c + r * math.cos(a), zc + r * math.sin(a), .012)], .004, m)
-
-
-def salon():
-    x0, x1, y0, y1, h = -2.5, 2.5, -2.1, 2.2, 3.2
-    ay = y1 + 1.35                                      # the kbou, a raised alcove behind a triple arch
-    floor(x0, x1, y0, ay)
-    cen = arch_points(0, .95, 1.75, 1.05)
-    wall('y', y1, -1, x0, x1, h, [cen], through=(0, .95, 1.75, 1.05))
-    wall('x', x0, 1, y0, y1, h, [rect_points(-.55, .65, 1.05, 2.35)])
-    wall('x', x1, -1, y0, y1, h, [arch_points(.1, .28, 1.95, .28, 1.35)])
-    wall('y', y0, 1, x0, x1, h, [arch_points(0, .55, 1.7, .55)])
-    for w in [('y', ay, -1, -1.3, 1.3), ('x', -1.3, 1, y1 + .2, ay), ('x', 1.3, -1, y1 + .2, ay)]: wall(*w, h, group='mur2')
-    beams(x0, x1, y0, y1, h, 9, 'y'); box(-1.4, 1.4, y1, ay + .2, h - .25, h, 'ceiling', 0)
-    studded_door('y', y0 - .05, 1, 0, .55, 2.25)
-    frame('y', y1 - .02, -1, cen, .07, .02, M('marble')); frame('y', y1 - .03, -1, arch_points(0, 1.02, 1.75, 1.12), .02, .03, M('lime'))
-    for s in (-1, 1): column(s * 1.04, y1 - .09, 1.62, r=.075)
-    box(x1 + .16, x1 + .18, -.3, .5, 1.2, 2.4, 'lime', 0); box(x1, x1 + .16, -.18, .38, 1.33, 1.35, 'marble', 0)
-    jar(x1 + .08, .1, 1.35, .8, 'glaze green')
-    window('x', x0, 1, -.55, .65, 1.05, 2.35, light=150)
-    # Low benches in a U inside the alcove and along the right wall
-    stripe = mat('klim', image=stripes([((.33, .035, .028), 6), ((.68, .57, .40), 1), ((.03, .09, .22), 2), ((.68, .57, .40), 1), ((.55, .27, .05), 1)], reps=5), rough=.95)
-    def bench(bx0, bx1, by0, by1, back):
-        box(bx0, bx1, by0, by1, 0, .24, 'wood', .008); box(bx0 + .01, bx1 - .01, by0 + .01, by1 - .01, .24, .43, 'linen', .05)
-        cols = ['blue cloth', 'red cloth', 'linen', 'ochre cloth', stripe]
-        horizontal = back in ('y+', 'y-'); L = (bx1 - bx0) if horizontal else (by1 - by0); n = max(2, round(L / .56))
-        for i in range(n):
-            t = (i + .5) / n; c = cols[(i * 2 + len(back)) % len(cols)]
-            if back == 'y+': cushion((bx0 + L * t, by1 - .12, .66), L / n * .97, .46, .17, c, (-.16, 0, 0))
-            if back == 'x+': cushion((bx1 - .12, by0 + L * t, .66), L / n * .97, .46, .17, c, (-.16, 0, -pi / 2))
-            if back == 'x-': cushion((bx0 + .12, by0 + L * t, .66), L / n * .97, .46, .17, c, (-.16, 0, pi / 2))
-    bench(-1.28, 1.28, ay - .68, ay - .01, 'y+')
-    bench(x1 - .72, x1 - .01, -1.5, 1.7, 'x+')
-    # Rug, brass tray table, poufs
-    rug = mat('margoum', image=margoum(), rough=.98)
-    box(-1.05, 1.05, -.35, 1.75, 0, .012, 'linen', .003); cloth_plane(-1.05, 1.05, -.35, 1.75, .0135, rug)
-    rx, ry = .35, .95
-    for a in range(3):
-        c = a * 2 * pi / 3; tube([(rx + .26 * math.cos(c), ry + .26 * math.sin(c), .01), (rx - .2 * math.cos(c), ry - .2 * math.sin(c), .42)], .014, 'wood')
-    lathe([(.3, 0), (.4, .008), (.42, .035), (.41, .035), (.39, .014), (.001, .012)], 'brass', (rx, ry, .42)); tea_tray(rx - .02, ry, .435, .17)
-    for px, py, c in [(-.72, .55, 'red cloth'), (-.5, 1.35, mat('cuir', (.30, .13, .05), .55, bump=(60, .3)))]:
-        lathe([(.2, 0), (.27, .04), (.29, .15), (.27, .27), (.15, .32), (.001, .325)], c, (px, py, .013))
-    # Chest under the window, lamp, plant
-    box(x0 + .02, x0 + .5, -.55, .65, 0, .55, 'wood', .012); [carved_door('x', x0 + .5, 1, -.53 + .39 * k, -.14 + .39 * k, .05, .5) for k in range(3)]
-    jar(x0 + .26, .45, .55, .62, 'glaze blue'); lathe([(.12, 0), (.2, .05), (.23, .1), (.22, .1), (.18, .05), (.001, .02)], 'glaze yellow', (x0 + .27, -.25, .55))
-    tall_plant(x0 + .42, 1.65, 0, 1.25)
-    plates = [('glaze blue', .17), ('glaze green', .13), ('glaze yellow', .13)]
-    for (c, r), (y, z) in zip(plates, [(1.25, 1.95), (.86, 2.12), (1.2, 2.38)]):
-        o = lathe([(r * .5, 0), (r, .02), (r * .98, .026), (r * .6, .012), (.001, .01)], c, (0, 0, 0)); o.rotation_euler = (0, -pi / 2, 0); o.location = (x1 - .004, y, z)
-        for k, m in ((.62, 'glaze white'), (.35, c)):
-            q = lathe([(r * k, 0), (r * k * .98, .004), (.001, .004)], m, (0, 0, 0)); q.rotation_euler = (0, -pi / 2, 0); q.location = (x1 - .012 - (.62 - k) * .02, y, z)
-    lantern(0, .7, 2.05, h, 1.35); lantern(0, y1 + .7, 2.05, h - .25, .8)
-    area((0, 0, 3.0), (0, 0, 0), 3.2, 2.8, 60, (1, .94, .86)); area((0, y1 + .75, 2.9), (0, y1 + .75, 0), 1.8, .8, 20, (1, .9, .78))
-    world((.35, .55, .95), (.8, .88, 1), 1.2); sun((.72, .16, -.5), 5)
-    return dict(cam=(-.35, -1.0, 1.5), yaw=.1, title='Salon', second='Alcôve', heights=[.9, 1.4, 3.2])
 
 
 def patio():
@@ -219,4 +121,4 @@ def balcon():
     return dict(cam=(-.35, -.35, 1.55), yaw=1.1, pitch=-.2, title='Balcon', second='Muret', heights=[.42, 1.2, 3.5], exposure=.8)
 
 
-ROOMS = [salon, patio, balcon]
+ROOMS = [patio, balcon]

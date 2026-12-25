@@ -184,88 +184,43 @@ def cuisine_banquette():
 # ================================================================ living rooms
 
 def salon_villa():
-    """A villa's reception room: stone wall between oak battens, garden and pool behind glass."""
+    """A villa's reception room: stone wall between light oak battens, garden and pool behind glass."""
     x0, x1, y0, y1, h = -3.3, 3.3, -2.9, 2.9, 3.1
     floor(x0, x1, y0, y1); a = 1.45
     wall('y', y1, -1, x0, -a, h, edge='paint'); wall('y', y1, -1, a, x1, h, edge='paint'); wall('y', y1 - .06, -1, -a, a, h, thick=.26, group='mur2', edge='paint')
     shell(x0, x1, y0, y1, h, w=[R(-2.2, 2.1, 0, 2.7)], s=[R(1.0, 2.2, 0, 2.5)], skip='n'); N, W, E, S = ('y', y1 - .06, -1), ('x', x0, 1), ('x', x1, -1), ('y', y0, 1)
     bay(W, -2.2, 2.1, 0, 2.7, 3, light=230); garden_view(W, -2.2, 2.1, 11, 3, True); curtain(W, 2.1, 2.8, .02, 3.0, waves=8); curtain(W, -2.8, -2.2, .02, 3.0, waves=8); door(S, 1.6, .6, 2.5, 'oak')
     slats(('y', y1, -1), -a - .85, -a, 0, h, 'oak'); slats(('y', y1, -1), a, a + .85, 0, h, 'oak'); ceiling(x0, x1, y0, y1, h, .6, [(-2.7, 2.6), (-.9, 2.6), (0, 2.6), (.9, 2.6), (2.7, 2.6)], 75)
-    tv(N, 0, 1.45, 1.75); wb(N, -a - .3, a + .3, 0, .42, .28, .62, 'white lacquer'); wb(N, -a - .32, a + .32, 0, .44, .62, .65, 'oakh'); wb(N, -a - .2, a + .2, .06, .08, .262, .276, 'led', 0); books(N, -1.55, .2, .65, 9, 3); vase(1.45, y1 - .3, .65, 'clay', .9, 'pampas'); lathe([(.1, 0), (.16, .04), (.15, .04), (.001, .02)], 'graphite', (-1.0, y1 - .27, .65))
-    rug(-1.7, 1.45, -.55, 1.85, 'berber')
+    tv(N, 0, 1.45, 1.75); wb(N, -a - .3, a + .3, 0, .42, .28, .62, 'white lacquer'); wb(N, -a - .32, a + .32, 0, .44, .62, .65, 'oakh'); wb(N, -a - .2, a + .2, .06, .08, .262, .276, 'led', 0); books(N, -1.55, .2, .65, 9, 3); vase(1.45, y1 - .3, .65, 'clay', .9, 'pampas'); lathe([(.1, 0), (.16, .04), (.15, .04), (.001, .02)], 'clay', (-1.0, y1 - .27, .65))
+    rug(-.75, .95, -.05, 1.35, 'plain')
     with at(2.75, .75, -pi / 2): sofa(2.9, 1.0, 'boucle', 3, pillows=('sand cloth', 'rust cloth'))
-    with at(-1.75, .95, pi / 2 + .25): lounge_chair('tan leather', 'walnut')
-    with at(-1.7, -.35, pi / 2 - .15): lounge_chair('tan leather', 'walnut')
-    drum(.35, .75, .5, .32, 'travertine'); drum(-.3, .3, .32, .42, 'walnut'); fruit_bowl(.45, .85, .32, 'graphite', 'orange', .16); box(.1, .38, .45, .65, .32, .345, 'clay'); box(.12, .36, .47, .64, .345, .365, 'boucle'); tea_tray(-.3, .3, .42, .15)
-    floor_lamp(2.7, 2.35, 1.65); tree(-2.75, 2.45, .3, .62, n=2600, trunk=1.5); round_pot(-2.75, 2.45, .24, .42, 'concrete'); pendant(0, .6, 2.35, h, 'ring', 'black metal', 1.5); art(E, .75, 1.75, 1.5, 1.0, 11, 'oak')
+    with at(-1.75, .95, pi / 2 + .25): lounge_chair('sage cloth', 'oak')
+    with at(-1.7, -.35, pi / 2 - .15): lounge_chair('sage cloth', 'oak')
+    drum(.35, .75, .5, .32, 'travertine'); drum(-.3, .3, .32, .42, 'oak'); fruit_bowl(.45, .85, .32, 'ceramic', 'orange', .16); box(.1, .38, .45, .65, .32, .345, 'clay'); box(.12, .36, .47, .64, .345, .365, 'boucle'); tea_tray(-.3, .3, .42, .15)
+    floor_lamp(2.7, 2.35, 1.65); tree(-2.75, 2.45, .3, .62, n=2600, trunk=1.5); round_pot(-2.75, 2.45, .24, .42, 'clay'); pendant(0, .6, 2.35, h, 'rattan', 'oak', 1.9); art(E, .75, 1.75, 1.5, 1.0, 11, 'oak')
     day((.70, .10, -.5), 5)
     return dict(cam=(.1, -1.9, 1.55), yaw=-.02, pitch=-.1, second='Mur TV', heights=[1.0, 1.4, 3.1], exposure=0.86)
 
 
-def salon_appartement():
-    """The living room of a city apartment, with its dining corner and balcony door."""
-    x0, x1, y0, y1, h = -2.3, 2.3, -2.4, 2.1, 2.7
-    floor(x0, x1, y0, y1); shell(x0, x1, y0, y1, h, e=[R(-.9, 1.1, 0, 2.3)], s=[R(-1.9, -1.04, 0, 2.15)], group=dict(n='mur2')); N, W, E, S = ('y', y1, -1), ('x', x0, 1), ('x', x1, -1), ('y', y0, 1)
-    bay(E, -.9, 1.1, 0, 2.3, 2, 'white lacquer', 120); curtain(E, -1.35, -.9, .02, 2.62, waves=6); curtain(E, 1.1, 1.65, .02, 2.62, waves=6); door(S, -1.47, m='white lacquer')
-    wb(E, -2.6, 2.8, -1.5, -.2, -.1, 0, 'travertine'); wb(E, -2.6, 2.8, -1.5, -1.42, 0, 1.0, 'facade'); [bush(x1 + 1.2, y, 0, .3, 1.1, 700, 'leaf', .08, int(9 + y * 3), 'bract') for y in (-.5, .9)]
-    with at(-.1, y1 - .06): sofa(2.5, .95, 'grey cloth', 3, pillows=('rust cloth', 'boucle', 'ochre cloth'))
-    wall_lamp(N, -1.65, 1.55); wall_lamp(N, 1.45, 1.55); rug(-1.35, 1.25, -.35, 1.45, 'lines')
-    drum(.15, .45, .42, .36, 'oak'); cyl((.15, .45, .37), .42, .02, 'oakh', n=80); drum(-.45, .15, .26, .28, 'black metal'); vase(.25, .52, .38, 'ceramic', .65, 'olive'); box(-.05, .15, .28, .42, .38, .40, 'clay'); lathe([(.035, 0), (.04, .06), (.036, .06), (.001, .01)], 'ceramic', (-.45, .12, .28))
-    with at(1.55, .15, -pi / 2 - .5 + .0): lounge_chair('boucle', 'oak')
-    # Media unit and shelves
-    wb(W, -1.1, 1.0, 0, .38, .2, .5, 'oak'); tv(W, -.05, 1.3, 1.3); [wb(W, 1.1, 1.95, 0, .3, z, z + .03, 'oaky') for z in (.2, .65, 1.1, 1.55, 2.0)]; [wb(W, u, u + .025, 0, .3, .2, 2.03, 'black metal', 0) for u in (1.08, 1.95)]
-    books(W, 1.15, .15, .68, 12, 2); books(W, 1.4, .15, 1.13, 9, 4); dishes(W, 1.15, 1.9, .15, 1.58, 7); dishes(W, 1.12, 1.4, .15, 1.13, 8); vase(x0 + .15, 1.5, 2.03, 'clay', .6, 'pampas'); blades(x0 + .2, -.9, .55, .1, .5, 24, 'leaf', .05, 3, .25); round_pot(x0 + .2, -.9, .1, .14, 'clay', .5)
-    big_leaf(1.95, 1.75, 0, 1.1, 'concrete'); round_table(1.45, -1.65, .5, .74); [chair(1.45 + .78 * math.cos(a), -1.65 + .72 * math.sin(a), a - pi / 2, 'sand cloth') for a in (pi / 2 + .5, pi + .25)]; pendant(1.45, -1.65, 1.65, h, 'dome', 'clay', 1.3)
-    ceiling(x0, x1, y0, y1, h, .4, [(-1.6, 1.75), (-.5, 1.75), (.5, 1.75), (1.6, 1.75)], 48); sky(); sun((-.70, .12, -.5), 4.5)
-    return dict(cam=(-.15, -1.5, 1.52), yaw=.06, pitch=-.13, second='Accent', heights=[1.0, 1.4, 2.7], exposure=0.86)
-
-
-def salon_arches():
-    """Plain plaster arches and a curved sofa: the Tunisian arch without the ornament."""
-    x0, x1, y0, y1, h = -2.7, 2.7, -2.5, 2.4, 3.0
-    floor(x0, x1, y0, y1); cen = arch_points(0, .95, 1.65, .95); side = [arch_points(c, .42, 1.95, .42, .55) for c in (-1.85, 1.85)]
-    shell(x0, x1, y0, y1, h, w=[arch_points(c, .52, 1.75, .52, 0) for c in (-.9, .75)], s=[R(-.5, .5, 0, 2.3)], skip='n'); wall('y', y1, -1, x0, x1, h, [cen, *side], thick=.42, through=(0, .95, 1.65, .95), edge='paint')
-    floor(-1.0, 1.0, y1, y1 + .4); wall('y', y1 + .4, -1, -1.0, 1.0, 2.8, thick=.1, group='mur2', edge='paint'); N, W, E, S = ('y', y1, -1), ('x', x0, 1), ('x', x1, -1), ('y', y0, 1)
-    pts = [(u, z) for u, z in arch_points(0, .93, 1.65, .93, .02)]; tube([(u, y1 + .37, z) for u, z in pts], .012, 'led', smooth=False); area((0, y1 + .2, 2.45), (0, y1 + .35, 0), 1.2, .15, 9, (1, .80, .56))
-    for c in (-1.85, 1.85):
-        box(c - .5, c + .5, y1 + .3, y1 + .34, .5, 2.5, 'paint', 0)
-        for z in (.55, 1.05, 1.5, 1.95): box(c - .42, c + .42, y1 + .01, y1 + .3, z - .035, z, 'paint' if z < .6 else 'oakh', .002)
-        for k, z in enumerate((.55, 1.05, 1.5, 1.95)):
-            if (k + (c > 0)) % 2: dishes(N, c - .4, c + .4 - .1 * (z > 1.9), -.15, z, int(20 + k + c))
-            else: books(N, c - .34, -.15, z, 9, int(30 + k + c)); vase(c + .22, y1 + .15, z, 'clay', .55 if z < 1.9 else .5, 'olive')
-        area((c, y1 + .1, 2.3), (c, y1 + .3, 1), .4, .1, 2.2, (1, .82, .6))
-    door(S, 0, .5, 2.3, 'oak')
-    for c in (-.9, .75):                                 # arched windows
-        stand(plate(arch_points(c, .52, 1.75, .52, 0), [arch_points(c + s * .25, .2, 2.0 - .05, .2, .06) for s in (-1, 1)], .05, M('white lacquer')), 'x', x0 - .12, 1, .05); wb(W, c - .52, c + .52, -.17, -.165, 0, 2.3, glass(), 0); area((x0 - .6, c, 1.3), (1, c, .4), 1.0, 2.1, 80, (.93, .97, 1))
-    garden_view(W, -1.4, 1.3, 9, 12)
-    with at(.15, -.35): arc_sofa(1.25, pi * .16, pi * .84, 'boucle', .92); [cushion((1.72 * math.cos(a), 1.72 * math.sin(a), .66), .44, .44, .15, c, (-.3, 0, a - pi / 2)) for a, c in ((pi * .28, 'rust cloth'), (pi * .36, 'sand cloth'), (pi * .72, 'ochre cloth'))]
-    rug(-1.55, 1.85, -1.05, 1.0, 'plain'); drum(.1, .05, .42, .3, 'travertine'); drum(.62, -.3, .26, .42, 'travertine'); tea_tray(.1, .05, .30, .17); vase(.62, -.3, .42, 'ceramic', .6, 'olive')
-    with at(-1.75, -.65, pi * .72): lounge_chair('rust cloth', 'oak')
-    lathe([(.22, 0), (.3, .06), (.31, .2), (.26, .34), (.001, .36)], 'sand cloth', (1.55, -.85, .016)); tall_plant(-2.25, 1.85, 0, 1.35, 'clay'); pendant(.15, .1, 2.0, h, 'rattan', 'oak', 1.9); art(E, .3, 1.65, .9, 1.2, 14)
-    ceiling(x0, x1, y0, y1, h, 0, [], 72); day((.72, .12, -.5), 5)
-    return dict(cam=(.05, -1.8, 1.55), yaw=0., pitch=-.1, second='Alcôve', heights=[1.0, 1.5, 3.0], exposure=0.86)
-
-
-def salon_cheminee():
-    """High room around a stone-clad chimney, two sofas face to face."""
-    x0, x1, y0, y1, h = -2.9, 2.9, -2.6, 2.8, 3.5; a, d = .95, .5
-    floor(x0, x1, y0, y1); shell(x0, x1, y0, y1, h, e=[R(-1.4, 1.7, .4, 3.0)], s=[R(-.55, .55, 0, 2.4)]); N, W, E, S = ('y', y1, -1), ('x', x0, 1), ('x', x1, -1), ('y', y0, 1); C_ = ('y', y1 - d, -1)
-    fire = R(-.62, .62, .42, .92); wall('y', y1 - d, -1, -a, a, h, [fire], thick=.12, group='mur2', edge='graphite'); wall('x', -a, -1, y1 - d, y1, h, thick=.05, group='mur2', edge='paint'); wall('x', a, 1, y1 - d, y1, h, thick=.05, group='mur2', edge='paint')
-    box(-.7, .7, y1 - .1, y1 - .05, .3, 1.0, 'graphite', 0); box(-.7, .7, y1 - d + .1, y1 - .05, .36, .42, 'graphite', 0); box(-.7, .7, y1 - d + .1, y1 - .05, .92, .98, 'graphite', 0); frame(*C_[:1], C_[1] - .012, -1, fire, .02, .02, M('black metal'))
-    g = np.random.default_rng(4)
-    for k in range(4): bar((-.4 + k * .06, y1 - .3 + .04 * (k % 2), .46 + .045 * (k // 2)), (.35 + k * .03, y1 - .24 - .05 * (k % 2), .46 + .045 * (k // 2)), .03, 'bark')
-    for k in range(15): x = -.42 + k * .06; q = .09 + .13 * g.random(); lathe([(.012, 0), (.024, q * .3), (.012, q * .7), (.001, q)], 'fire', (x, y1 - .27 + g.uniform(-.05, .05), .5))
-    area((0, y1 - .3, .7), (0, 0, .3), 1.0, .3, 14, (1, .5, .2)); wb(C_, -1.6, 1.6, 0, .32, .1, .16, 'dark stone')
-    for s in (-1, 1):                                    # shelves on each side, logs below
-        u0, u1 = sorted((s * (a + .02), s * 2.55)); [wb(N, u0, u1, 0, .32, z, z + .04, 'walnuth') for z in (1.15, 1.75, 2.35)]; [wb(N, u0 + .04, u1 - .04, .02, .035, z - .01, z, 'led', 0) for z in (1.15, 1.75, 2.35)]
-        books(N, u0 + .1, .16, 1.19, 14, 5 + s); dishes(N, u0 + .75, u1 - .1, .16, 1.19, 40 + s); dishes(N, u0 + .1, u0 + .8, .16, 1.79, 42 + s); books(N, u0 + .95, .16, 1.79, 10, 8 + s); vase(s * 1.5, y1 - .16, 2.39, 'clay', .8, 'pampas'); wb(N, u0, u1, 0, .42, 0, .55, 'walnut')
-    bay(E, -1.4, 1.7, .4, 3.0, 3, light=190); garden_view(E, -1.4, 1.7, 9, 15); door(S, 0, .55, 2.4, 'walnut'); rug(-1.5, 1.5, -.75, 1.55, 'grey')
-    with at(-2.35, .4, pi / 2): sofa(2.3, .95, 'sand cloth', 2, pillows=('boucle', 'green cloth'))
-    with at(2.3, .4, -pi / 2): sofa(2.3, .95, 'sand cloth', 2, pillows=('rust cloth', 'boucle'))
-    box(-.6, .6, .0, .75, .3, .36, 'dark stone', .006); [box(x - .02, x + .02, .05, .7, 0, .3, 'black metal') for x in (-.5, .5)]; vase(-.3, .45, .36, 'graphite', .75, 'olive'); fruit_bowl(.25, .35, .36, 'walnut', 'orange', .17); box(.0, .22, .1, .24, .36, .385, 'clay')
-    pendant(0, .4, 2.55, h, 'ring', 'brass', 1.7); floor_lamp(-2.5, -1.15, 1.6, 'brass'); big_leaf(2.45, -1.6, 0, 1.3, 'graphite'); art(W, .4, 1.8, 1.3, .95, 21, 'black metal')
-    ceiling(x0, x1, y0, y1, h, .55, [(-2.2, 2.4), (-.5, 2.0), (.5, 2.0), (2.2, 2.4)], 78); day((-.70, .12, -.55), 4.5)
-    return dict(cam=(0, -1.85, 1.55), yaw=0., pitch=-.06, second='Cheminée', heights=[1.0, 1.5, 3.5], exposure=0.86)
+def salon_claire():
+    """The villa's sister: a tiled television wall beside one oak panel, the garden on the right."""
+    x0, x1, y0, y1, h = -2.9, 2.9, -2.7, 2.6, 2.95; a, b = -1.15, 1.75
+    floor(x0, x1, y0, y1); wall('y', y1, -1, x0, a, h, edge='paint'); wall('y', y1, -1, b, x1, h, edge='paint'); wall('y', y1 - .06, -1, a, b, h, thick=.26, group='mur2', edge='paint')
+    shell(x0, x1, y0, y1, h, e=[R(-1.6, 1.5, 0, 2.5)], s=[R(-1.9, -.9, 0, 2.3)], skip='n'); N, W, E, S = ('y', y1 - .06, -1), ('x', x0, 1), ('x', x1, -1), ('y', y0, 1); B = ('y', y1, -1)
+    bay(E, -1.6, 1.5, 0, 2.5, 3, 'white lacquer', 190); garden_view(E, -1.6, 1.5, 10, 17); curtain(E, -2.2, -1.6, .02, 2.86, waves=7); curtain(E, 1.5, 2.15, .02, 2.86, waves=7); door(S, -1.4, .5, 2.3)
+    slats(B, x0 + .45, a, 0, h, 'oak'); c = (a + b) / 2; tv(N, c, 1.4, 1.6)
+    wb(N, a - .5, b + .1, 0, .42, .26, .56, 'oak'); wb(N, a - .52, b + .12, 0, .44, .56, .59, 'travertine'); wb(N, a - .4, b, .06, .08, .242, .256, 'led', 0); [wb(N, a - .5 + k * .8 - .002, a - .5 + k * .8 + .002, .419, .421, .27, .55, 'black metal', 0) for k in (1, 2, 3)]
+    books(N, -1.45, .2, .59, 8, 5); vase(-.85, y1 - .3, .59, 'ceramic', .8, 'olive'); lathe([(.1, 0), (.17, .04), (.16, .04), (.001, .02)], 'clay', (1.45, y1 - .28, .59))
+    for z in (.95, 1.4, 1.85): wb(B, b + .12, x1 - .1, 0, .26, z, z + .035, 'oakh')
+    dishes(B, b + .2, x1 - .35, .13, .985, 51); books(B, b + .2, .13, 1.435, 9, 6); vase(2.6, y1 - .13, 1.435, 'clay', .5, 'olive'); dishes(B, b + .25, x1 - .2, .13, 1.885, 52)
+    rug(-.75, .95, -.15, 1.15, 'plain')
+    with at(-2.35, .45, pi / 2): sofa(2.7, 1.0, 'sand cloth', 3, legs='oak', pillows=('boucle', 'sage cloth', 'boucle'))
+    for y, r in ((.95, -pi / 2 - .3), (-.35, -pi / 2 + .2)):
+        with at(1.65, y, r): lounge_chair('boucle', 'oak')
+    drum(-.1, .55, .46, .32, 'oak'); cyl((-.1, .55, .33), .48, .025, 'oakh', n=80); drum(.5, .15, .3, .42, 'travertine'); tea_tray(.5, .15, .42, .15); vase(-.2, .65, .343, 'clay', .65, 'olive', 4); box(-.02, .24, .34, .52, .343, .37, 'sage')
+    floor_lamp(-2.5, -1.25, 1.6, 'brass'); tall_plant(2.4, -2.2, 0, 1.25, 'clay'); pendant(.1, .5, 2.2, h, 'rattan', 'oak', 1.7); art(W, .45, 1.75, 1.3, .9, 6, 'oak')
+    ceiling(x0, x1, y0, y1, h, .55, [(-2.2, 2.2), (-.8, 2.2), (.3, 2.2), (1.4, 2.2), (2.4, 2.2)], 66); day((-.70, .10, -.5), 4.5)
+    return dict(cam=(.0, -1.85, 1.55), yaw=0., pitch=-.1, second='Mur TV', heights=[1.0, 1.4, 2.95], exposure=.87)
 
 
 # ================================================================ gardens
@@ -470,4 +425,4 @@ def balcon_toit():
 
 
 ROOMS = [salle_de_bain_compacte, salle_de_bain_douche, salle_de_bain_familiale, cuisine_en_l, cuisine_jardin, cuisine_en_u, cuisine_bleue, cuisine_banquette,
-         salon_villa, salon_appartement, salon_arches, salon_cheminee, jardin_piscine, jardin_pergola, jardin_patio, jardin_entree, balcon_mer, balcon_ville, balcon_loggia, balcon_toit]
+         salon_villa, salon_claire, jardin_piscine, jardin_pergola, jardin_patio, jardin_entree, balcon_mer, balcon_ville, balcon_loggia, balcon_toit]
