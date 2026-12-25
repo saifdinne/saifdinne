@@ -223,6 +223,29 @@ def salon_claire():
     return dict(cam=(.0, -1.85, 1.55), yaw=0., pitch=-.1, second='Mur TV', heights=[1.0, 1.4, 2.95], exposure=.87)
 
 
+# ================================================================ halls
+
+def hall_couloir():
+    """An apartment corridor: panelled white doors, light along both sides of the ceiling, one wall to dress."""
+    x0, x1, y0, y1, h = -.95, .95, -2.7, 2.4, 2.75; N, W, E, S = ('y', y1, -1), ('x', x0, 1), ('x', x1, -1), ('y', y0, 1)
+    a, b, c = -.35, -1.1, 1.75                          # doors: left, right near, right far
+    floor(x0, x1, y0, y1); shell(x0, x1, y0, y1, h, n=[R(-.45, .45, 0, 2.15)], s=[R(-.45, .45, 0, 2.15)], w=[R(a - .45, a + .45, 0, 2.15)], e=[R(b - .45, b + .45, 0, 2.15), R(c - .4, c + .4, 0, 2.15)], group=dict(e='mur2'))
+    panel_door(N, 0, side=-1); panel_door(S, 0); panel_door(E, b, side=1); panel_door(E, c, .4, side=-1); panel_door(W, a, m='graphite', back=.2, side=1)
+    for u in (a - .45, a + .43): wb(W, u, u + .02, -.2, 0, 0, 2.15, 'white lacquer', 0)
+    wb(W, a - .45, a + .45, -.2, 0, 2.13, 2.15, 'white lacquer', 0); wb(N, -.03, .03, -.06, -.055, 1.52, 1.56, 'black metal', 0)
+    # Skirting between the casings
+    for w, runs in ((W, ((y0, a - .55), (a + .55, y1))), (E, ((y0, b - .55), (b + .55, c - .5), (c + .5, y1))), (N, ((x0, -.55), (.55, x1))), (S, ((x0, -.55), (.55, x1)))):
+        for u0, u1 in runs: wb(w, u0, u1, 0, .016, 0, .12, 'white lacquer', .003); wb(w, u0, u1, .0, .01, .12, .135, 'white lacquer', .003)
+    # Lowered ceiling with a strip of light along both walls
+    z = 2.62; box(x0 - .2, x1 + .2, y0 - .2, y1 + .2, h, h + .1, 'paint', 0); box(x0 + .1, x1 - .1, y0, y1, z, z + .06, 'paint', .002)
+    for s in (-1, 1): box(*sorted((s * .95, s * .86)), y0, y1, z + .075, z + .085, 'led soft', 0); area((s * .9, -.15, z + .05), (s * .9, -.15, 0), .07, 5, 7, (1, .92, .80))
+    for y in (-1.9, -.75, .4, 1.55): cyl((0, y, z - .002), .075, .008, 'black metal'); cyl((0, y, z - .006), .058, .006, 'spot'); area((0, y, z - .03), (0, y, 0), .12, .12, 4.5, (1, .96, .90))
+    # Radiator with a vase, switch and thermostat
+    r0, r1 = 1.1, 1.9; wb(W, r0, r1, .04, .17, .14, .92, 'graphite', .012); [wb(W, r0 + .03 + k * .05, r0 + .055 + k * .05, .035, .175, .915, .925, 'black metal', 0) for k in range(15)]; [wb(W, r0 + .02 + k * .066, r0 + .062 + k * .066, .17, .178, .18, .88, 'graphite', .004) for k in range(12)]
+    cylw(W, r0 + .06, .1, .012, .1, 'steel'); vase(x0 + .11, 1.6, .92, 'sage', 1.0, 'olive'); wb(W, .5, .58, 0, .02, 1.42, 1.54, 'white lacquer', .004); wb(W, .515, .565, .02, .022, 1.48, 1.525, 'screen', 0); wb(W, .5, .58, 0, .012, 1.02, 1.12, 'white lacquer', .004)
+    return dict(cam=(0, -1.95, 1.5), yaw=0., pitch=-.06, second='Mur décor', heights=[1.1, 1.5, 2.75], exposure=1.35)
+
+
 # ================================================================ gardens
 
 def interior_glow(x0, x1, y, h, depth=3.4, side=1):
@@ -263,6 +286,20 @@ def glass_rail(a, b, z=0., h=1.05, m='alu'):
     def seg(p, q, w, z0, z1, mm, bv=.003): box(min(p.x, q.x) - (0 if x else w), max(p.x, q.x) + (0 if x else w), min(p.y, q.y) - (w if x else 0), max(p.y, q.y) + (w if x else 0), z0, z1, mm, bv)
     seg(a, b, .03, z, z + .1, m); seg(a, b, .022, z + h - .02, z + h + .015, m)
     for i in range(n): p, q = a + d * (L * i / n + .012), a + d * (L * (i + 1) / n - .012); seg(p, q, .005, z + .1, z + h - .02, glass(), 0)
+
+
+def balcon_simple():
+    """A plain apartment balcony: a tiled parapet with a rail, two chairs and a few plants."""
+    x0, x1, y0, y1, h, p = -2.0, 2.0, -1.35, 1.15, 2.7, .7
+    floor(x0, x1, y0, y1); wall('y', y0, 1, x0, x1, h, [R(-1.1, 1.1, 0, 2.3)], edge='facade'); wall('x', x0, 1, y0, y1, h, edge='facade'); wall('x', x1, -1, y0, y1, h, edge='facade'); wall('y', y1, -1, x0, x1, p, thick=.14, group='mur2', edge='facade')
+    box(x0, x1, y1 - .03, y1 + .17, p, p + .035, 'travertine', .004); box(x0 - .2, x1 + .2, y0 - .2, y1 + .2, h, h + .2, 'facade', 0); S = ('y', y0, 1); bay(S, -1.1, 1.1, 0, 2.3, 2, 'white lacquer'); interior_glow(-1.1, 1.1, y0, 2.3, side=-1); [wall_lamp(S, u, 1.95, 'brass') for u in (-1.5, 1.5)]
+    bar((x0, y1 + .07, 1.02), (x1, y1 + .07, 1.02), .022, 'teak'); [bar((x, y1 + .07, p + .03), (x, y1 + .07, 1.02), .009, 'white lacquer') for x in (-1.98, -1, 0, 1, 1.98)]
+    with at(-1.2, .3, pi / 2 - .55): lounge_chair('boucle', 'teak')
+    with at(1.2, .3, -pi / 2 + .55): lounge_chair('sage cloth', 'teak')
+    drum(-.1, .62, .22, .4, 'teak'); tea_tray(-.1, .62, .4, .12)
+    round_pot(-1.72, .85, .18, .34, 'clay'); big_leaf(-1.72, .85, .0, .75, 'clay'); round_pot(1.72, .88, .17, .34, 'clay'); bush(1.72, .88, .3, .24, .5, 600, 'leaf', .055, 4, 'jasmine'); [(round_pot(x, y1 + .07, .07, .12, 'clay', p + .035), blades(x, y1 + .07, p + .14, .08, .24, 40, 'leaf', .014, int(x * 9 + 20), .9)) for x in (.75, 1.05)]
+    city(-13, 16, 90, 75, 3, 46); sky(); sun((.42, -.50, -.62), 2.7)
+    return dict(cam=(.0, -1.05, 1.55), yaw=0., pitch=-.24, second='Muret', heights=[1.1, 1.8, 2.7], exposure=.84)
 
 
 def balcon_mer():
@@ -348,4 +385,4 @@ def balcon_toit():
 
 
 ROOMS = [salle_de_bain_compacte, salle_de_bain_douche, salle_de_bain_familiale, cuisine_en_l, cuisine_jardin, cuisine_en_u, cuisine_bleue, cuisine_banquette,
-         salon_villa, salon_claire, jardin_simple, balcon_mer, balcon_ville, balcon_loggia, balcon_toit]
+         salon_villa, salon_claire, hall_couloir, jardin_simple, balcon_simple, balcon_mer, balcon_ville, balcon_loggia, balcon_toit]

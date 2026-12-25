@@ -630,7 +630,7 @@ def shoot(name, cam, out, width=4096, samples=96, yaw=0., pitch=-.12, title='', 
     enc(_render(tmp, width // 2, max(16, samples // 2), True)).save(f'{out}/{name}-refl.webp', quality=78, method=6)
 
     # Masks: red = tile seen directly, green = tile seen in a mirror, blue = tile seen reflected in a tile.
-    C.scene.world.node_tree.nodes.clear()
+    if C.scene.world: C.scene.world.node_tree.nodes.clear()
     for l in [x for x in D.objects if x.type == 'LIGHT']: D.objects.remove(l)
     for m in D.materials:
         if m.name not in ('TILE', 'MIRROR', 'GLASS'): _emission(m, (0, 0, 0), (0, 0, 0), False)

@@ -41,6 +41,7 @@ MORE.update({
     'tan leather': dict(color=(.34, .155, .065), rough=.5, bump=(60, .2)),
     'rattan': dict(color=(.50, .32, .15), rough=.8, bump=(120, .8)),
     'led': dict(color=(1, .76, .50), emit=6),
+    'led soft': dict(color=(1, .88, .70), emit=6),
     'spot': dict(color=(1, .88, .72), emit=12),
     'opal lamp': dict(color=(1, .85, .66), rough=.4, emit=2.6),
     'screen': dict(color=(.008, .009, .011), rough=.1),
@@ -125,6 +126,18 @@ def door(w, c, wide=.43, h=2.15, m='oak', handle='black metal'):
     wb(w, c - wide, c + wide, -.09, -.05, 0, h, m); P = wp(w)
     frame(axis, pos + face * .004, face, rect_points(c - wide, c + wide, 0, h), .035, .02, M('paint'))
     tube([P(c + wide - .07, -.05, 1.02), P(c + wide - .07, .0, 1.02), P(c + wide - .19, .0, 1.02)], .009, handle, smooth=False)
+
+
+def panel_door(w, c, wide=.45, h=2.15, m='white lacquer', back=.06, side=1, handle='steel'):
+    """A classic door with two raised frames, set `back` from the wall face, in a wide moulded casing. Cut the wall first."""
+    axis, pos, face = w; P = wp(w); d = -back; wb(w, c - wide, c + wide, d - .04, d, 0, h, m)
+    for z0, z1 in ((.16, .84), (.98, h - .14)):
+        for k, r in ((0, .013), (.045, .008)):
+            p0, p1, q0, q1 = c - wide + .13 + k, c + wide - .13 - k, z0 + k, z1 - k; e = r * 1.7
+            for q in ((p0, p1, q0, q0 + e), (p0, p1, q1 - e, q1), (p0, p0 + e, q0 + e, q1 - e), (p1 - e, p1, q0 + e, q1 - e)): wb(w, q[0], q[1], d - .004, d + r, q[2], q[3], m, .005)
+    for u in (c - wide - .1, c + wide): wb(w, u, u + .1, 0, .022, 0, h + .1, 'white lacquer', .006); wb(w, u + (.0 if u < c else .075), u + (.025 if u < c else .1), .022, .034, 0, h + .1, 'white lacquer', .004)
+    wb(w, c - wide, c + wide, 0, .022, h, h + .1, 'white lacquer', .006); wb(w, c - wide - .1, c + wide + .1, .022, .034, h + .075, h + .1, 'white lacquer', .004)
+    u = c + side * (wide - .07); wb(w, u - .02, u + .02, d, d + .008, .9, 1.12, handle, .003); tube([P(u, d, 1.04), P(u, d + .055, 1.04), P(u - side * .12, d + .055, 1.04)], .009, handle, smooth=False)
 
 
 def curtain(w, u0, u1, z0, z1, m='sheer', d=.1, waves=9, depth=.045):

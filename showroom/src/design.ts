@@ -33,6 +33,8 @@ export const SECTIONS: { id: string; name: string; models: Model[] }[] = [
   { id: 'salon', name: 'Salon', models: [
     { id: 'salon-villa', name: 'Villa', start: [null, 'EX-10', 'EX-11'] },
     { id: 'salon-claire', name: 'Clair', start: [null, 'EX-11', 'EX-14'] } ] },
+  { id: 'hall', name: 'Hall', models: [
+    { id: 'hall-couloir', name: 'Couloir', start: [null, 'EX-10', 'EX-15'] } ] },
   { id: 'jardin', name: 'Jardin', models: [
     { id: 'jardin-simple', name: 'Petit jardin', start: [null, 'EX-07', 'EX-12'] } ] },
   { id: 'balcon', name: 'Balcon', models: [
