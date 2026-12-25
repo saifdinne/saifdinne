@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { deleteTile, isSignedIn, saveShop, saveTile, signIn, signOut, type Catalog } from './catalog.ts'
 import { covering, roomData, Thumb } from './customer.tsx'
 import { colours, defaultChoice, modelOf, size } from './design.ts'
-import { findTile, ordered, readLight, readPhoto, shrink, straighten, type Quad } from './photo.ts'
+import { findTile, ordered, readLight, readLogo, readPhoto, shrink, straighten, type Quad } from './photo.ts'
 import type { Tile, TileData, Use } from './tiles.ts'
 import { Icon, Pills } from './ui.tsx'
 import { Viewer, type Finish, type Motif } from './viewer.ts'
@@ -38,9 +38,15 @@ function Login({ error: first, onDone }: { error: string; onDone: () => void }) 
 function ShopForm({ catalog, reload }: { catalog: Catalog; reload: () => Promise<void> }) {
   const [shop, setShop] = useState(catalog.shop), [note, setNote] = useState('')
   const send = async (e: Event) => { e.preventDefault(); try { await saveShop(shop); await reload(); setNote('Enregistré.') } catch (x) { setNote((x as Error).message) } }
+  const pick = async (e: Event & { currentTarget: HTMLInputElement }) => {
+    const f = e.currentTarget.files?.[0]; if (!f) return
+    try { const logo = await readLogo(f); setShop(s => ({ ...s, logo })); setNote('Touchez Enregistrer pour garder ce logo.') } catch (x) { setNote((x as Error).message) }
+  }
   return <form class="card" onSubmit={send}><h2>Le magasin</h2>
     <label class="field">Nom affiché<input value={shop.name} maxLength={60} onInput={e => setShop({ ...shop, name: e.currentTarget.value })} /></label>
     <label class="field">WhatsApp du vendeur<input inputMode="tel" placeholder="8 chiffres" value={shop.whatsapp} onInput={e => setShop({ ...shop, whatsapp: e.currentTarget.value })} /></label>
+    <label class="field">Logo<input type="file" accept="image/*" onChange={pick} /></label>
+    {shop.logo && <p class="logo-row"><img src={shop.logo} alt="Votre logo" /><button type="button" class="quiet" onClick={() => setShop({ ...shop, logo: '' })}>Retirer le logo</button></p>}
     <p class="hint">Sans numéro, le client choisit lui-même à qui envoyer.</p><button>Enregistrer</button> <span role="status">{note}</span></form>
 }
 

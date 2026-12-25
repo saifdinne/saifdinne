@@ -24,7 +24,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 // ---- without a server: IndexedDB, or memory when the browser refuses it
 
 type Saved = { tiles: { id: string; data: TileData; image: Blob }[]; shop: Shop }
-let memory: Saved = { tiles: [], shop: { name: '', whatsapp: '' } }
+let memory: Saved = { tiles: [], shop: { name: '', whatsapp: '', logo: '' } }
 const db = () => new Promise<IDBDatabase>((ok, no) => {
   const q = indexedDB.open('showroom', 1); q.onupgradeneeded = () => q.result.createObjectStore('s'); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error)
 })

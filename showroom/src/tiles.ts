@@ -14,7 +14,9 @@ export interface TileData {
   price: number | null
 }
 export interface Tile extends TileData { id: string; image: string }
-export interface Shop { name: string; whatsapp: string }
+/** `logo` is a small picture written as a data address, or empty. */
+export interface Shop { name: string; whatsapp: string; logo: string }
+export const LOGO_MAX = 400_000
 
 const oneOf = <T extends string>(v: unknown, all: readonly T[]): T | null => all.includes(v as T) ? v as T : null
 
@@ -40,5 +42,7 @@ export function checkShop(v: unknown): Shop | string {
   if (name.length > 60) return 'Le nom est trop long.'
   if (whatsapp.length === 8) whatsapp = `216${whatsapp}`
   if (whatsapp && !/^\d{10,15}$/.test(whatsapp)) return 'Le numéro WhatsApp n’est pas valable.'
-  return { name, whatsapp }
+  const logo = String(t.logo ?? '')
+  if (logo && (logo.length > LOGO_MAX || !/^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(logo))) return 'Ce logo n’est pas valable. Prenez une image JPEG ou PNG.'
+  return { name, whatsapp, logo }
 }

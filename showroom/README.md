@@ -16,7 +16,7 @@ From a PC instead: `npm install`, `npx wrangler login`, `npx wrangler secret put
 
 Then, on the public address:
 
-1. Open `#gerant`, sign in, and add the shop's name, the seller's WhatsApp number and the tiles.
+1. Open `#gerant`, sign in, and add the shop's name, its logo, the seller's WhatsApp number and the tiles.
 2. Open **Affiche et étiquettes** and print the A4 sign, and one QR label per tile. The codes contain the address of the page you print from, so print from the final public address.
 
 Until the first tile is added, customers see invented example tiles.

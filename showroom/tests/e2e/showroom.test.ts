@@ -68,11 +68,14 @@ test('the owner photographs a tile and a customer sees it from its QR code', asy
   await owner.fill('label:has-text("Référence") input', 'R 1/a'); await owner.fill('label:has-text("Nom") input', 'Rouge')
   await owner.click('text="20 × 20"'); await owner.click('text=Publier le carreau')
   await owner.waitForSelector('text=Réf. R 1/a')
-  await owner.click('text=Affiche et étiquettes'); await owner.click('text=Étiquettes'); assert.equal(await owner.locator('.labels .qr').count(), 1)
+  await owner.fill('label:has-text("Nom affiché") input', 'Magasin Essai'); await owner.setInputFiles('label:has-text("Logo") input', file); await owner.waitForSelector('.logo-row img')
+  await owner.click('text="Enregistrer"'); await owner.waitForSelector('text=Enregistré.')
+  await owner.click('text=Affiche et étiquettes'); await owner.waitForSelector('.poster .logo'); assert.match(await owner.innerText('.poster'), /Magasin Essai/)
+  await owner.click('text=Étiquettes'); assert.equal(await owner.locator('.labels .qr').count(), 1)
 
   const customer = await phone()
   await customer.goto(`${URL}#carreau=${encodeURIComponent('r 1/a')}`); await settled(customer)
-  assert.match(await customer.innerText('.current'), /Rouge/)
+  assert.match(await customer.innerText('.current'), /Rouge/); assert.equal(await customer.getAttribute('.brand img', 'alt'), 'Magasin Essai')
   const [r, g, b] = await colour(customer, .5, .5) as [number, number, number]
   assert.ok(r > g * 1.5 && r > b * 1.5, `the wall is red: ${[r, g, b]}`)
   for (const z of ['Murs', 'Baignoire']) { await customer.click(`.zones >> text="${z}"`); await customer.click('.strip >> text="Sans"') }

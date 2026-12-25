@@ -29,7 +29,9 @@ input { font: inherit; width: 100%; min-height: 44px; border: 1px solid #b9b2a2;
 .models img { display: block; width: 72px; height: 44px; object-fit: cover; border-radius: 6px; } .models span { max-width: 74px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note { position: absolute; left: 50%; bottom: 14px; translate: -50% 0; width: max-content; max-width: calc(100% - 24px); background: rgb(28 37 48 / .86); color: #fff; padding: 9px 14px; border-radius: 8px; font-size: .9rem; pointer-events: none; text-align: center; }
 .note.bad { pointer-events: auto; background: #7c2318; }
-.tag { justify-self: end; margin-right: 12px; background: var(--honey); color: #251a04; font-size: .78rem; font-weight: 600; padding: 3px 9px; border-radius: 5px; pointer-events: none; }
+.brand { display: flex; align-items: flex-start; gap: 8px; padding: 0 12px; } .brand img { height: 40px; max-width: 150px; object-fit: contain; background: #fff; border-radius: 6px; padding: 3px; } .brand b { background: rgb(255 253 248 / .94); border-radius: 6px; padding: 3px 9px; font-size: .85rem; }
+.logo-row { display: flex; align-items: center; gap: 12px; } .logo-row img { height: 56px; max-width: 180px; object-fit: contain; }
+.tag { margin-left: auto; flex: none; background: var(--honey); color: #251a04; font-size: .78rem; font-weight: 600; padding: 3px 9px; border-radius: 5px; pointer-events: none; }
 .panel { background: var(--lime); padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .bar { display: flex; gap: 8px; padding: 0 12px; align-items: center; }
 .panel > .zones { flex: none; margin: 0 12px 8px; } .fittings { min-height: 137px; }
@@ -81,7 +83,7 @@ label.button { position: relative; overflow: hidden; } label.button input { posi
 .print-page { max-width: 210mm; margin: 0 auto; padding: 12px; display: grid; gap: 14px; }
 .poster { background: #fff; text-align: center; padding: 0 12mm; display: grid; justify-items: center; gap: 7mm; border: 1px solid var(--line); }
 .band { width: calc(100% + 24mm); height: 22mm; background: url(/carreaux/etoile.webp) center / 22mm 22mm repeat-x; }
-.poster .shop { font-size: 6mm; font-weight: 600; color: var(--blue); } .poster h1 { font-size: clamp(30px, 14mm, 13vw); line-height: 1.05; max-width: 13ch; text-wrap: balance; }
+.poster .logo { max-height: 28mm; max-width: 80mm; object-fit: contain; } .poster .shop { font-size: 6mm; font-weight: 600; color: var(--blue); } .poster h1 { font-size: clamp(30px, 14mm, 13vw); line-height: 1.05; max-width: 13ch; text-wrap: balance; }
 .poster .qr { width: min(92mm, 70%); } .poster ol { font-size: 5.2mm; text-align: left; padding-left: 1.3em; } .poster li { padding: 1mm 0; } .free { font-size: 4.6mm; color: var(--soft); }
 .labels { display: grid; grid-template-columns: repeat(auto-fill, minmax(82mm, 1fr)); gap: 3mm; }
 .labels div { display: flex; align-items: center; gap: 3mm; background: #fff; border: 1px dashed #aaa; padding: 2mm; break-inside: avoid; } .labels .qr { width: 30mm; flex: none; } .labels p { display: grid; gap: 1mm; } 

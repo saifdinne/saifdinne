@@ -83,7 +83,8 @@ export function Customer({ catalog }: { catalog: Catalog }) {
         <nav class="rooms" aria-label="Pièces" ref={tabs}>{SECTIONS.map(s => <button key={s.id} aria-pressed={s === section} onClick={() => { if (s !== section) go(last.current.get(s.id) ?? s.models[0]!.id) }}>{s.name}</button>)}</nav>
         {section.models.length > 1 && <nav class="rooms models" aria-label="Modèles" ref={models}>{section.models.map(m => <button key={m.id} aria-pressed={m.id === design.room} onClick={() => { if (m.id !== design.room) go(m.id) }}>
           <img src={`rooms/${m.id}-mini.webp`} alt="" width="72" height="48" /><span>{m.name}</span></button>)}</nav>}
-        {catalog.examples && <p class="tag">Carreaux d’exemple</p>}
+        <div class="brand">{shop.logo ? <img src={shop.logo} alt={shop.name || 'Logo du magasin'} /> : shop.name && <b>{shop.name}</b>}
+          {catalog.examples && <p class="tag">Carreaux d’exemple</p>}</div>
       </div>
       {busy && <p class="note" role="status">Chargement de la pièce…</p>}
       {broken && <p class="note bad" role="alert">{broken} <button onClick={load}>Réessayer</button></p>}
