@@ -71,6 +71,7 @@ test('the owner photographs a tile and a customer sees it from its QR code', asy
   await owner.fill('label:has-text("Nom affiché") input', 'Magasin Essai'); await owner.setInputFiles('label:has-text("Logo") input', file); await owner.waitForSelector('.logo-row img')
   await owner.click('text="Enregistrer"'); await owner.waitForSelector('text=Enregistré.')
   await owner.click('text=Affiche et étiquettes'); await owner.waitForSelector('.poster .logo'); assert.match(await owner.innerText('.poster'), /Magasin Essai/)
+  assert.equal((await owner.pdf({ preferCSSPageSize: true })).toString('latin1').match(/\/Type\s*\/Page\b/g)!.length, 1, 'the sign fits one A4 page')
   await owner.click('text=Étiquettes'); assert.equal(await owner.locator('.labels .qr').count(), 1)
 
   const customer = await phone()

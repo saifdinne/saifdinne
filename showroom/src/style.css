@@ -94,5 +94,5 @@ label.button { position: relative; overflow: hidden; } label.button input { posi
   
  .over { padding: 16px 4px; } .rooms.models button { width: 100px; } .models img { width: 92px; height: 58px; } .models span { max-width: 92px; } .sheet { margin: auto; border-radius: 16px; }
 }
-@media print { .no-print { display: none !important; } body { background: #fff; } .print-page { padding: 0; } .poster { border: 0; min-height: 270mm; align-content: space-between; } @page { size: A4; margin: 10mm; } * { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+@media print { .poster { gap: 4mm; } .poster .logo { max-height: 22mm; } .poster h1 { font-size: 13mm; } .poster .qr { width: 86mm; } .no-print { display: none !important; } body { background: #fff; } .print-page { padding: 0; } .poster { border: 0; min-height: 270mm; align-content: space-between; } @page { size: A4; margin: 10mm; } * { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 @media (prefers-reduced-motion: no-preference) { .sheet[open] { animation: up .2s ease-out; } @keyframes up { from { translate: 0 24px; opacity: 0; } } }
