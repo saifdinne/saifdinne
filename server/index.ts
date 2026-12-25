@@ -1,12 +1,15 @@
 import { mkdirSync } from 'node:fs';
-import { networkInterfaces } from 'node:os';
-import { join } from 'node:path';
+import { createServer } from 'node:https';
+import { dirname, join } from 'node:path';
 import { buildApp } from './app.ts';
 import { Backups, paths, photosOf } from './backup.ts';
 import { Db, now } from './db.ts';
+import { addresses, certificate } from './https.ts';
 
 const where = paths();
 const port = Number(process.env.PORT ?? 3000);
+// Behind an https proxy the phones already have a secure address. PORT_HTTPS=0 turns this one off.
+const securePort = process.env.HTTPS === '1' ? 0 : Number(process.env.PORT_HTTPS ?? port + 443);
 const host = process.env.HOST ?? '0.0.0.0';
 
 // An update can change the database. Keep the state from before it, so the update can be undone.
@@ -15,7 +18,8 @@ const db = new Db(where.file, (raw, version) => {
   raw.prepare('VACUUM INTO ?').run(join(where.dir, `avant-mise-a-jour-v${version}-${now().replace(/\D/g, '').slice(0, 14)}.db`));
 });
 const backups = new Backups(where);
-const app = buildApp(db, { backups, photos: photosOf(where.file) });
+const opts: Parameters<typeof buildApp>[1] = { backups, photos: photosOf(where.file) };
+const app = buildApp(db, opts);
 
 let closing = false;
 async function close(code: number) {
@@ -33,9 +37,17 @@ try { await app.listen({ port, host }); } catch (e) {
   else console.error(now(), e);
   process.exit(1);
 }
+// The same application on https, for the camera of the phones. The shop still opens if this fails.
+if (securePort) try {
+  const pem = await certificate(join(dirname(where.file), 'https.pem'));
+  const secure = createServer({ key: pem, cert: pem }, app.routing);
+  await new Promise<void>((done, failed) => { secure.once('error', failed).listen(securePort, host, done); });
+  opts.securePort = securePort;
+} catch (e) { console.error(now(), "L'adresse https n'est pas disponible : les téléphones ne pourront pas scanner.", e); }
+
 console.log(`Rackwell est prêt : http://localhost:${port}`);
-if (host === '0.0.0.0') for (const list of Object.values(networkInterfaces())) for (const n of list ?? [])
-  if (n.family === 'IPv4' && !n.internal) console.log(`  depuis un autre appareil du réseau : http://${n.address}:${port}`);
+if (host === '0.0.0.0') for (const address of addresses())
+  console.log(`  depuis un autre appareil du réseau : ${opts.securePort ? `https://${address}:${opts.securePort}` : `http://${address}:${port}`}`);
 
 // Failures are logged and shown to the administrator by Backups itself.
 const backup = () => backups.run().catch(() => {});

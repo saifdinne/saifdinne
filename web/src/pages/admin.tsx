@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { renderSVG } from 'uqr';
 import { post, useApi, type Row } from '../api.ts';
 import { Badge, date, dateTime, Empty, Field, FormModal, Loading, LocationPicker, Num, Page, Tabs, useAction, useSession } from '../ui.tsx';
 
@@ -34,10 +35,24 @@ function Shop({ data }: { data: Row }) {
       <Field label="TVA par défaut (%)" hint="À confirmer avec votre comptable"><input className="num" type="number" min={0} max={100} value={f.vatRate} onChange={e => setF({ ...f, vatRate: Number(e.target.value) })} /></Field>
       <Field label="Timbre fiscal par facture" hint="À confirmer avec votre comptable"><Num money value={f.stampDuty} onChange={v => setF({ ...f, stampDuty: v ?? 0 })} /></Field></div></section>
   </div><div className="actions" style={{ margin: '18px 0' }}><button className="primary" disabled={busy}>Enregistrer les réglages</button></div></form>
+    <Phones addresses={data.addresses} />
     <section className="sheet"><header><h2>Sauvegarde</h2><a className="button" href="/api/backup" download>Télécharger la base seule</a></header><div className="body"><p>Les photos des factures sont conservées dans le dossier des documents à côté des sauvegardes. Copiez ce dossier avec la base sur votre disque de secours. Le téléchargement seul ne contient aucune photo.</p>{data.backup?.at && <p>Dernière copie vérifiée : {dateTime(data.backup.at)}.</p>}{data.backup?.problems.map((p: string) => <p key={p} className="bad">{p}</p>)}
       {data.backup?.missing.length > 0 && <details><summary>{data.backup.missing.length} photo(s) de documents introuvables. Toutes les données sont bien sauvegardées.</summary><ul>{data.backup.missing.map((m: Row) => <li key={m.id}><Link to={`/achats/documents/${m.id}`}>{m.number || `Document ${m.id}`}</Link>{m.supplier && `, ${m.supplier}`}, {date(m.at)}</li>)}</ul></details>}
       {data.backup?.second ? "Une copie est faite chaque heure, sur le poste principal et sur le deuxième disque. Un fichier par jour est gardé 30 jours." : "Une copie est faite chaque heure sur le poste principal ; un fichier par jour est gardé 30 jours. Téléchargez-en une chaque semaine sur une clé USB ou un autre ordinateur : si le poste tombe en panne, ses copies sont perdues avec lui."}</div></section>
     <p className="sub">Rackwell {data.version}</p></>;
+}
+
+/** The address to open on the phones, as a code for their camera. */
+function Phones({ addresses }: { addresses: string[] }) {
+  const { securePort } = useSession();
+  const here = /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname) && !location.hostname.startsWith('127.') ? location.hostname : null;
+  const [address, setAddress] = useState(here ?? addresses[0]);
+  const url = `https://${address}:${securePort}`;
+  return <section className="sheet"><header><h2>Téléphones</h2></header><div className="body">{!securePort || !address ? "L'adresse pour les téléphones n'est pas disponible. Vérifiez que le poste est relié au réseau du magasin." : <div className="phones">
+    <img alt={`Code à scanner pour ouvrir ${url}`} src={`data:image/svg+xml,${encodeURIComponent(renderSVG(url))}`} />
+    <div><p>Reliez le téléphone au Wi-Fi du magasin, puis visez ce code avec son appareil photo. Il ouvre <b>{url}</b>, où la caméra peut scanner les articles.</p>
+      <p className="sub">Le téléphone affiche un avertissement, parce que cette adresse appartient à votre magasin et pas à un site connu. Touchez « Paramètres avancés » ou « Afficher les détails », puis continuez vers le site.</p>
+      {addresses.length > 1 && <Field label="Adresse du poste" hint="Si le code ne s'ouvre pas, essayez une autre adresse"><select value={address} onChange={e => setAddress(e.target.value)}>{[...new Set([address, ...addresses])].map(a => <option key={a}>{a}</option>)}</select></Field>}</div></div>}</div></section>;
 }
 
 function Team({ data }: { data: Row }) {

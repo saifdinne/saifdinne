@@ -83,7 +83,20 @@ A shop has nobody to repair a failed update on a Saturday morning. The Windows p
 
 *Not chosen:* Docker, because Docker Desktop is one more thing to maintain on a shop PC; automatic updates, because the owner should choose the moment.
 
-<!-- Decisions 12 and 13 are in the pull request about phones and printing. -->
+## 12. Phones scan over https with a certificate made in the shop
+
+Browsers block the camera on plain `http`. The main PC makes its own certificate and answers on a second port. Phones show a warning, which is the cost of having no domain name, no account and no internet dependency.
+
+*Not chosen:* a public certificate, because it needs a domain name and internet to renew; installing an authority on each phone, because whoever copies its key could imitate any site for those phones.
+*Revisit when:* the warning bothers the staff in daily use.
+
+## 13. Phones print through a page left open on a PC
+
+A phone asks for a document, and a browser window on the PC that has the printer prints it. This works with any printer Windows knows, for 80 mm tickets and A4 invoices, with the layouts that already exist.
+
+*Cost:* that window must stay open and signed in. Requests are kept in memory only, because a sale can always be printed again.
+*Not chosen:* sending commands straight to a receipt printer. It needs no window, but it depends on the model and does not help with A4 invoices.
+*Revisit when:* the shop has its printers, if the window proves unreliable.
 
 ## 14. A sale is on the device before it is on its way
 
