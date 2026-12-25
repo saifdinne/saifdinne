@@ -6,7 +6,7 @@ import { fromHash, quantity, partsOf, roomName, SECTIONS, toHash, type Design } 
 import { checkShop, checkTile } from '../src/tiles.ts'
 
 test('a design survives the trip through a link', () => {
-  const d: Design = { room: 'patio', sol: { ref: 'MB 60/60-é', laying: 'diagonale', joint: 2 }, mur: null, mur2: { ref: 'A&h=2', laying: 'decalee', joint: 0 }, height: 2, paint: 3, meubles: { bas: 3, haut: 5, plan: 2 } }
+  const d: Design = { room: 'jardin-simple', sol: { ref: 'MB 60/60-é', laying: 'diagonale', joint: 2 }, mur: null, mur2: { ref: 'A&h=2', laying: 'decalee', joint: 0 }, height: 2, paint: 3, meubles: { bas: 3, haut: 5, plan: 2 } }
   const { mur, ...rest } = d
   assert.equal(mur, null); assert.deepEqual(fromHash(toHash(d)), rest)
 })
@@ -20,7 +20,7 @@ test('the kitchen has its five models, and every model has its files and known t
     assert.deepEqual(partsOf(m.id), JSON.parse(readFileSync(`public/rooms/${m.id}.json`, 'utf8')).parts ?? [], m.id)
     assert.equal(fromHash(`#p=${m.id}`).room, m.id)
   }
-  assert.equal(roomName('cuisine-bleue'), 'Cuisine, modèle Bleue'); assert.equal(roomName('patio'), 'Jardin')
+  assert.equal(roomName('cuisine-bleue'), 'Cuisine, modèle Bleue'); assert.equal(roomName('jardin-simple'), 'Jardin')
 })
 
 test('a damaged or foreign link is ignored', () => {

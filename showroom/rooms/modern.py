@@ -235,101 +235,24 @@ def interior_glow(x0, x1, y, h, depth=3.4, side=1):
     pendant(m, y + side * depth * .5, 1.9, top, 'globe', s=1.4); art(('y', y + side * depth, -side), m, 1.7, 1.2, .8, 9)
 
 
-def villa_front(y, x0, x1, holes, h=3.3, upper=None, thick=.3):
-    """A white cubic house front; the ground floor can be tiled."""
-    wall('y', y, -1, x0, x1, h, holes, thick=thick, group='mur2', edge='facade'); box(x0 - .1, x1 + .1, y - 1.1, y + 8, h, h + .28, 'facade', .01)
-    if upper: a, b = upper; box(a, b, y + .5, y + 8, h + .28, h + 3.5, 'facade', .01); box(a - .15, b + .15, y + .3, y + 8, h + 3.5, h + 3.68, 'facade', .01)
-
-
-def garden_walls(x0, x1, y0, y1, h=2.1):
-    wall('x', x0, 1, y0, y1, h, edge='facade'); wall('x', x1, -1, y0, y1, h, edge='facade'); wall('y', y0, 1, x0, x1, h, [R(-.6, .6, 0, h)], edge='facade'); box(-.6, .6, y0 - .1, y0 - .05, 0, h, 'black metal')
-    for q in ((x0 - .22, x0 + .03, y0, y1), (x1 - .03, x1 + .22, y0, y1), (x0, x1, y0 - .22, y0 + .03)): box(*q, h, h + .06, 'travertine', .005)
-
-
-def jardin_piscine():
-    """A pool in front of a white villa in the manner of La Marsa or Hammamet."""
-    x0, x1, y0, y1 = -5.2, 5.2, -3.6, 6.2; px0, px1, py0, py1 = -1.3, 4.0, .2, 3.4
-    for q in ((-3.6, x1, y0 + 1.0, py0), (-3.6, x1, py1, y1), (-3.6, px0, py0, py1), (px1, x1, py0, py1)): floor(*q)
-    lawn(x0, -3.6, y0, y1, 0, 900, 1); lawn(-3.6, x1, y0, y0 + 1.0, 0, 900, 2); garden_walls(x0, x1, y0, y1, 2.2)
-    doors = R(-1.7, 2.6, 0, 2.6); villa_front(y1, x0, x1, [doors, R(3.5, 4.5, .9, 2.4)], upper=(-1.2, 5.2)); N = ('y', y1, -1); bay(N, -1.7, 2.6, 0, 2.6, 3); bay(N, 3.5, 4.5, .9, 2.4, 1); box(3.3, 4.7, y1 + .6, y1 + .7, .5, 2.8, 'graphite', 0); interior_glow(-1.7, 2.6, y1, 2.6)
-    U = ('y', y1 + .5, -1); wb(U, .2, 3.6, 0, .02, 4.0, 6.2, 'window glass'); [wb(U, u, u + .05, 0, .04, 4.0, 6.2, 'alu') for u in (.2, 1.9, 3.55)]; claustra(U, -1.0, .0, 3.7, 6.6, 'facade', .33, -.02, .1)
-    wb(U, -.9, 4.9, .0, .02, 3.6, 3.62, 'alu'); [bar((x, y1 - 1.0, 3.58), (x, y1 - 1.0, 4.5), .012, 'alu') for x in (-1.0, 1.1, 3.2, 5.2)]; box(-1.0, 5.2, y1 - 1.005, y1 - .995, 3.62, 4.46, glass(), 0); box(-1.0, 5.2, y1 - 1.03, y1 - .97, 4.46, 4.5, 'alu')
-    # Pool: pale walls below the waterline
-    pm = mat('pool', (.10, .42, .46), .3); box(px0, px1, py0, py1, -1.5, -1.4, pm, 0)
-    for q in ((px0 - .1, px0, py0, py1), (px1, px1 + .1, py0, py1), (px0, px1, py0 - .1, py0), (px0, px1, py1, py1 + .1)): box(*q, -1.5, -.02, pm, 0)
-    for q in ((px0 - .3, px1 + .3, py0 - .3, py0 + .02), (px0 - .3, px1 + .3, py1 - .02, py1 + .3), (px0 - .3, px0 + .02, py0, py1), (px1 - .02, px1 + .3, py0, py1)): box(*q, 0, .035, 'quartz', .008)
-    w = D.materials.new('pool water'); w.use_nodes = True; p = next(n for n in w.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'); p.inputs['Base Color'].default_value = (.05, .36, .42, 1); p.inputs['Roughness'].default_value = .02; p.inputs['Alpha'].default_value = .55
-    nt = w.node_tree; nz = nt.nodes.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 2.6; bp = nt.nodes.new('ShaderNodeBump'); bp.inputs['Strength'].default_value = .12; bp.inputs['Distance'].default_value = .05; co = nt.nodes.new('ShaderNodeTexCoord'); nt.links.new(co.outputs['Object'], nz.inputs['Vector']); nt.links.new(nz.outputs[0], bp.inputs['Height']); nt.links.new(bp.outputs[0], p.inputs['Normal'])
-    mesh([(px0, py0, -.09), (px1, py0, -.09), (px1, py1, -.09), (px0, py1, -.09)], [(0, 1, 2, 3)], w)
-    for k, y in enumerate((1.0, 2.1)):
-        with at(-3.15, y + .35, pi / 2 * .0 + pi / 2): lounger('boucle')
-    drum(-2.6, 1.95 - .05, .2, .38, 'travertine'); lathe([(.04, 0), (.05, .12), (.045, .12), (.001, .01)], glass(), (-2.6, 1.9, .38)); bar((-3.35, 1.95, 0), (-3.35, 1.95, 2.6), .025, 'teak'); loft([(0, 0, 0, 1.35, 1.35, 2), (0, 0, .42, .04, .04, 2)], 'boucle', (-3.35, 1.95, 2.25), n=8, cap=(False, True)); cyl((-3.35, 1.95, .05), .3, .1, 'concrete')
-    palm(-4.4, 4.6, 5.4, 0, 1.15, 2); palm(-4.6, -1.0, 4.2, 0, 1.0, 5); hedge(x0 + .1, x0 + .6, .2, 3.6, 1.3, 3); [blades(-4.4 + .25 * (k % 2), .6 + .7 * k, 0, .3, .75, 90, 'olive leaf', .02, k, .6) for k in range(4)]
-    bougainvillea([(x1 - .15, 4.9, .1), (x1 - .15, 4.4, 1.3), (x1 - .2, 3.6, 2.2), (x1 - .2, 2.2, 2.4)], (.12, .4, .25), 3600); planter(4.45, x1 - .05, -.8, 1.9, .45, 'concrete'); [bush(4.8, -.45 + .7 * k, .4, .32, .7, 800, 'leaf', .07, k, 'jasmine') for k in range(4)]
-    round_pot(-2.15, 5.7, .3, .55, 'concrete'); tree(-2.15, 5.7, .4, .72, n=2600, trunk=1.0); round_pot(3.05, 5.75, .28, .5, 'concrete'); blades(3.05, 5.75, .45, .3, .95, 60, 'leaf', .06, 4, .45); [wall_lamp(N, u, 2.05) for u in (-2.6, 3.05)]
-    sky(); sun((.50, .38, -.74), 2.9)
-    return dict(cam=(-1.9, -1.75, 1.6), yaw=.24, pitch=-.1, second='Façade', heights=[1.1, 1.6, 2.2], exposure=.8)
-
-
-def jardin_pergola():
-    """A garden terrace with a pergola, a summer kitchen and a long sofa."""
-    x0, x1, y0, y1, h = -3.4, 3.8, -3.0, 2.9, 2.5
-    floor(x0, 3.0, y0 + .6, y1); lawn(3.0, 12, y0 - 6, 12, 0, 700, 1); lawn(x0, 3.0, y0, y0 + .6, 0, 900, 3)
-    wall('y', y1, -1, x0, 3.0, h, group='mur2', edge='facade'); wall('x', x0, 1, y0, y1, h, edge='facade'); wall('y', y0, 1, x0, 3.0, 2.0, edge='facade'); box(x0 - .2, 3.05, y1 - .03, y1 + .22, h, h + .06, 'travertine', .004); box(x0 - .2, x0 + .03, y0, y1, h, h + .06, 'travertine', .004)
-    pergola(x0 + .12, 2.85, -.35, y1 - .12, 2.7, 'black metal', 'teaky', 30, posts=((1, 0), (1, 1), (0, 0)))
-    N, W = ('y', y1, -1), ('x', x0, 1); units(N, -1.1, 2.4, 5, 'teak', top='dark stone', drawers=(1,), d=.65); box(-1.14, -1.1, y1 - .67, y1, 0, .89, 'dark stone'); box(2.4, 2.44, y1 - .67, y1, 0, .89, 'dark stone')
-    box(.35, 1.25, y1 - .62, y1 - .06, .89, 1.0, 'steel', .01); o = loft([(0, 0, 0, .45, .27, 6), (0, 0, .12, .44, .25, 5), (0, 0, .22, .38, .16, 4)], 'graphite', (.8, y1 - .34, 1.0)); bar((.45, y1 - .66, 1.06), (1.15, y1 - .66, 1.06), .013, 'steel'); sink(N, -.55, .89, .5); board(.0, y1 - .3, .89, .1); fruit_bowl(1.75, y1 - .32, .89, 'ceramic'); bottles(2.1, y1 - .2, .89, ('olive', 'clay'))
-    wb(N, -1.0, 2.3, 0, .22, 1.6, 1.64, 'teak'); dishes(N, -.95, .7, .11, 1.64, 6); [blades(1.1 + k * .4, y1 - .11, 1.76, .1, .32, 40, 'leaf', .02, k, .9) for k in range(3)]; [round_pot(1.1 + k * .4, y1 - .11, .08, .13, 'clay', 1.64) for k in range(3)]; wb(N, -.95, 2.25, .1, .112, 1.592, 1.6, 'led', 0)
-    with at(x0 + .45, .95, pi / 2): outdoor_sofa(2.7, 'teak', 'boucle', ('rust cloth', 'sand cloth', 'green cloth'))
-    rug(-2.45, .55, -.1, 1.75, 'lines'); box(-1.65, -.55, .45, 1.2, .28, .33, 'teak'); [box(x - .03, x + .03, y - .03, y + .03, 0, .28, 'teak') for x in (-1.58, -.62) for y in (.52, 1.13)]; tea_tray(-1.15, .8, .33, .17); vase(-.8, .95, .33, 'clay', .55, 'olive')
-    with at(.35, .55, -pi / 2 - .2): lounge_chair('boucle', 'teak')
-    [pendant(x, 1.0, 1.95, 2.72, 'rattan', 'teak', 1.15) for x in (-1.9, -.3)]; string_lights([(x0, -.35, 2.6), (.0, -.35, 2.65), (2.85, -.35, 2.7)], .2)
-    planter(2.5, 3.0, -.0, 1.7, .5, 'concrete'); hedge(2.55, 2.95, .05, 1.65, .5, 4, .45); tree(5.2, 1.6, 0, 1.3, seed=3); palm(8.2, 5.0, 5.5, 0, 1.2, 3); box(12, 12.2, -8, 14, 0, 2.2, 'facade', 0); box(3, 12, 12, 12.2, 0, 2.2, 'facade', 0); [bush(11.2, -4 + 1.7 * k, 0, .9, 1.6, 900, 'leaf', .13, k, 'bract' if k % 3 == 1 else None) for k in range(9)]; [bush(4 + 1.6 * k, 11.3, 0, .9, 1.5, 900, 'leaf', .13, k + 20, 'jasmine' if k % 2 else None) for k in range(5)]
-    round_pot(x0 + .45, 2.35, .28, .5, 'clay'); tree(x0 + .45, 2.35, .35, .62, n=2200, trunk=.95); bougainvillea([(x0 + .12, -1.9, .1), (x0 + .12, -1.6, 1.4), (x0 + .15, -1.0, 2.4), (x0 + .3, .2, 2.75)], (.1, .3, .2), 2600)
-    sky(); sun((-.45, .40, -.72), 2.9)
-    return dict(cam=(.35, -2.0, 1.58), yaw=-.12, pitch=-.1, second='Cuisine', heights=[1.1, 1.6, 2.5], exposure=.85)
-
-
-def jardin_patio():
-    """The courtyard house redrawn: glass on one side, a sheet of water, one olive tree."""
-    x0, x1, y0, y1, h = -2.8, 2.8, -2.9, 2.9, 3.4
-    floor(x0, x1, y0, y1); wall('y', y1, -1, x0, x1, h, [R(-.6, 2.4, 0, 2.6)], thick=.3, edge='facade'); wall('x', x0, 1, y0, y1, h, group='mur2', edge='facade'); wall('x', x1, -1, y0, y1, h, edge='facade'); wall('y', y0, 1, x0, x1, h, [R(-.5, .5, 0, 2.4)], edge='facade')
-    N, W, E, S = ('y', y1, -1), ('x', x0, 1), ('x', x1, -1), ('y', y0, 1); door(S, 0, .5, 2.4, 'oak'); bay(N, -.6, 2.4, 0, 2.6, 2); interior_glow(-.6, 2.4, y1, 2.6)
-    for q in ((x0 - .25, x0 + .04, y0, y1), (x1 - .04, x1 + .25, y0, y1), (x0, x1, y0 - .25, y0 + .04), (x0, x1, y1 - .04, y1 + .3)): box(*q, h, h + .08, 'travertine', .005)
-    box(x0, x1, y1 + .4, y1 + 5, h, h + 2.6, 'facade', 0); wb(('y', y1 + .4, -1), -1.6, 1.8, 0, .02, 4.2, 5.4, 'window glass'); claustra(('y', y1 + .4, -1), 1.9, 2.7, 3.6, 5.8, 'facade', .27, 0, .1)
-    # Water: a slot in the wall and a long black basin
-    planter(x0, x0 + .62, -.9, 2.0, .38, 'dark stone'); box(x0 + .04, x0 + .58, -.86, 1.96, .31, .325, 'water', 0); wb(W, .0, 1.1, 0, .16, 2.05, 2.12, 'bronze')
-    fm = D.materials.new('film'); fm.use_nodes = True; p = next(n for n in fm.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'); p.inputs['Base Color'].default_value = (.85, .93, .95, 1); p.inputs['Alpha'].default_value = .22; p.inputs['Roughness'].default_value = .05
-    mesh([(x0 + .15 + .008 * math.sin(k * 1.7), .02 + 1.06 * k / 30, z) for k in range(31) for z in (.33, 2.06)], [(2 * k, 2 * k + 2, 2 * k + 3, 2 * k + 1) for k in range(30)], fm, True); area((x0 + .3, .55, .45), (x0, .55, 1.6), 1.0, .06, 1.8, (1, .85, .65))
-    # Olive tree in a square bed with pebbles and light
-    planter(-.55, .75, .55, 1.85, .4, 'travertine'); box(-.5, .7, .6, 1.8, .37, .385, 'gravel', 0); tree(.1, 1.2, .35, .95, n=5200, seed=6, trunk=1.45); [blades(.1 + .42 * math.cos(a), 1.2 + .42 * math.sin(a), .38, .13, .36, 45, 'olive leaf', .012, int(a * 5), .8) for a in np.linspace(0, 6.28, 6)]
-    box(-.52, .72, .535, .55, .02, .035, 'led', 0)
-    # Bench along the right wall, table
-    box(x1 - .55, x1, -1.2, 1.9, .36, .42, 'teaky'); box(x1 - .5, x1, -1.15, 1.85, 0, .36, 'facade'); soft(x1 - .53, x1 - .02, -1.1, 1.8, .42, .5, 'boucle', .03); [cushion((x1 - .13, y, .72), .44, .44, .15, c, (-.22, 0, -pi / 2)) for y, c in ((-.7, 'rust cloth'), (-.15, 'boucle'), (1.3, 'green cloth'), (.8, 'sand cloth'))]
-    drum(1.55, .15, .3, .4, 'travertine'); tea_tray(1.55, .15, .4, .15)
-    with at(1.0, -.85, pi * .82): lounge_chair('boucle', 'teak')
-    round_pot(-2.35, 2.45, .24, .45, 'concrete'); blades(-2.35, 2.45, .4, .25, 1.1, 40, 'leaf', .07, 8, .35); big_leaf(2.4, 2.45, 0, 1.2, 'concrete'); round_pot(-2.35, -1.5, .22, .4, 'clay'); bush(-2.35, -1.5, .35, .32, .6, 800, 'leaf', .07, 3, 'jasmine'); [wall_lamp(E, y, 2.1) for y in (-.9, 1.6)]
+def jardin_simple():
+    """A small family garden: a lawn, a tiled terrace by the house and a low wall behind."""
+    x0, x1, y0, y1, t, h = -2.9, 2.9, -2.6, 3.9, 1.0, 1.9
+    floor(x0, x1, y0, t); lawn(x0, x1, t, y1, 0, 2600, 1); box(x0, x1, t - .02, t + .04, -.05, .012, 'travertine', .003)
+    wall('y', y1, -1, x0, x1, h, group='mur2', edge='facade'); wall('x', x0, 1, y0, y1, h, edge='facade'); wall('x', x1, -1, y0, y1, h, edge='facade')
+    for q in ((x0 - .22, x0 + .03, y0, y1), (x1 - .03, x1 + .22, y0, y1), (x0 - .22, x1 + .22, y1 - .03, y1 + .22)): box(*q, h, h + .06, 'travertine', .005)
+    # The house behind the visitor
+    S = ('y', y0, 1); wall('y', y0, 1, x0, x1, 3.0, [R(-1.2, 1.2, 0, 2.3)], thick=.25, edge='facade'); bay(S, -1.2, 1.2, 0, 2.3, 2, 'white lacquer'); interior_glow(-1.2, 1.2, y0, 2.3, side=-1); box(x0 - .1, x1 + .1, y0 - 5, y0 + .5, 3.0, 3.2, 'facade', .01); [wall_lamp(S, u, 1.95, 'brass') for u in (-1.6, 1.6)]
+    # Low planting along the wall, one small olive tree
+    for k in range(9): bush(x0 + .5 + .6 * k, y1 - .28, 0, .24, .42 + .1 * (k % 3), 520, 'leaf' if k % 2 else 'olive leaf', .055, k, 'jasmine' if k % 3 == 1 else None)
+    tree(1.75, 2.7, 0, .8, n=4200, seed=6, trunk=1.35); cyl((1.75, 2.7, .01), .32, .03, 'gravel')
+    round_pot(-2.5, .55, .22, .42, 'clay'); bush(-2.5, .55, .36, .3, .55, 700, 'leaf', .06, 3, 'jasmine'); round_pot(-2.05, .7, .15, .28, 'clay'); blades(-2.05, .7, .24, .14, .5, 40, 'leaf', .04, 5, .4)
+    # Two chairs and a small table
+    with at(-1.35, .25, pi / 2 - .35): lounge_chair('boucle', 'teak')
+    with at(1.5, .3, -pi / 2 + .35): lounge_chair('sage cloth', 'teak')
+    drum(-.45, .5, .24, .4, 'teak'); tea_tray(-.45, .5, .4, .13)
     sky(); sun((.42, .42, -.80), 2.9)
-    return dict(cam=(-.35, -1.95, 1.55), yaw=-.42, pitch=-.08, second='Mur d’eau', heights=[1.1, 1.8, 3.4], exposure=.85)
-
-
-def jardin_entree():
-    """The front of the house: path, drive, planted beds and the façade that visitors see first."""
-    x0, x1, y0, y1 = -5.0, 4.6, -3.4, 4.2
-    floor(-1.2, 1.2, y0, y1); floor(-5.0, -1.9, y0, y1); floor(1.2, x1, y1 - 1.4, y1); lawn(1.2, x1, y0, y1 - 1.4, 0, 900, 1); lawn(-1.9, -1.2, y0, y1, 0, 900, 2)
-    garden_walls(x0, x1, y0, y1, 2.0); villa_front(y1, x0, x1, [R(-4.6, -2.1, 0, 2.4), R(-.65, .65, 0, 2.6), R(1.9, 4.0, .5, 2.5)], upper=(-1.6, 4.6)); N = ('y', y1, -1)
-    for k in range(8): wb(N, -4.6, -2.1, -.12, -.08, .3 * k + .004, .3 * (k + 1) - .004, 'graphite', .003)
-    slats(('y', y1 + .1, -1), -.65, .45, 0, 2.6, 'walnut', .06, .05); wb(N, .45, .65, -.12, -.1, 0, 2.6, 'window glass', 0); bar((.3, y1 - .0, .7), (.3, y1 - .0, 1.9), .016, 'brass'); [wb(N, .285, .315, -.06, .0, z, z + .03, 'brass') for z in (.75, 1.82)]; frame('y', y1 - .03, -1, R(-.65, .65, 0, 2.6), .09, .05, M('black metal'))
-    bay(N, 1.9, 4.0, .5, 2.5, 2); box(1.6, 4.3, y1 + 1.6, y1 + 1.7, 0, 3.2, 'paint', 0); area((2.95, y1 + .9, 2.9), (2.95, y1 + 1, 0), 1.5, .8, 30, (1, .83, .62)); curtain(('y', y1 + .3, -1), 1.9, 2.5, .4, 2.6, d=.0); curtain(('y', y1 + .3, -1), 3.4, 4.0, .4, 2.6, d=.0)
-    U = ('y', y1 + .5, -1); wb(U, 1.2, 3.8, 0, .02, 4.2, 6.2, 'window glass'); [wb(U, u, u + .05, 0, .04, 4.2, 6.2, 'alu') for u in (1.2, 2.5, 3.75)]; claustra(U, -1.35, .45, 3.75, 6.6, 'facade', .36, -.02, .12); wb(U, -1.35, .45, -.1, -.05, 3.7, 6.7, 'graphite', 0)
-    [wall_lamp(N, u, 1.95) for u in (-1.05, 1.05)]; [wb(N, .8, 1.0, 0, .02, 1.2, 1.4, 'black metal') for _ in (0,)]; soft(-.45, .45, y1 - .7, y1 - .15, 0, .02, 'graphite', .008)
-    for q in ((1.2, 1.5, y0, y1 - 1.4), (-1.5, -1.2, y0, y1 - .3)):                                  # low planting along the path
-        for k in range(12): y = q[2] + .3 + k * .52; (y < q[3] - .1) and blades((q[0] + q[1]) / 2, y, 0, .16, .42, 60, 'olive leaf' if k % 2 else 'leaf', .012, k, .8)
-    for y in (-2, -.4, 1.2, 2.6): [box(x - .04, x + .04, y - .04, y + .04, 0, .5, 'black metal') or box(x - .042, x + .042, y - .042, y + .042, .42, .47, 'opal lamp', 0) for x in (1.32,)]
-    tree(3.2, .7, 0, 1.15, n=6000, seed=4, trunk=1.3); cyl((3.2, .7, .01), .6, .03, 'gravel'); palm(4.0, 2.0 - .3, 4.6, 0, 1.0, 7); round_pot(1.35, y1 - .4, .24, .5, 'concrete'); tree(1.35, y1 - .4, .42, .5, n=1800, trunk=1.0); hedge(x1 - .5, x1 - .1, -2.9, 1.0, 1.1, 5); [bush(2.1 + .45 * (k % 3), -1.2 + .5 * k, 0, .28, .5, 600, 'leaf', .06, k, ('bract', 'jasmine')[k % 2]) for k in range(4)]
-    bougainvillea([(x0 + .15, -1.8, .1), (x0 + .15, -1.4, 1.4), (x0 + .2, -.6, 2.05), (x0 + .2, .9, 2.2)], (.12, .4, .22), 3000)
-    sky(); sun((.40, .48, -.72), 2.9)
-    return dict(cam=(.45, -1.9, 1.6), yaw=-.03, pitch=-.03, second='Façade', heights=[1.1, 1.5, 2.0], exposure=.8)
+    return dict(cam=(.1, -1.95, 1.58), yaw=0., pitch=-.16, second='Mur du fond', heights=[1.0, 1.4, 1.9], exposure=.85)
 
 
 # ================================================================ balconies
@@ -425,4 +348,4 @@ def balcon_toit():
 
 
 ROOMS = [salle_de_bain_compacte, salle_de_bain_douche, salle_de_bain_familiale, cuisine_en_l, cuisine_jardin, cuisine_en_u, cuisine_bleue, cuisine_banquette,
-         salon_villa, salon_claire, jardin_piscine, jardin_pergola, jardin_patio, jardin_entree, balcon_mer, balcon_ville, balcon_loggia, balcon_toit]
+         salon_villa, salon_claire, jardin_simple, balcon_mer, balcon_ville, balcon_loggia, balcon_toit]

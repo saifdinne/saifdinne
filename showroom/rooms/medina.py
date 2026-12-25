@@ -4,58 +4,6 @@ from kit import *
 pi = math.pi
 
 
-def patio():
-    x0, x1, y0, y1, h = -3.4, 3.4, -2.8, 3.2, 4.2
-    g = y1 + 1.7                                        # gallery behind the arcade
-    floor(x0, x1, y0, g)
-    # Arcade: three horseshoe arches on marble columns
-    cs = (-2.2, 0, 2.2)
-    holes = [arch_points(c, .93, 2.18, 1.0, 0) for c in cs]
-    top = 3.75
-    solid = [(x0, 0)]
-    for c in cs: solid += arch_points(c, .93, 2.18, 1.0, 0)[::-1]
-    solid += [(x1, 0), (x1, top), (x0, top)]
-    stand(plate(solid, [], .28, M('lime')), 'y', y1, -1, .28)
-    for c in cs: tube([(u, y1 - .005, z) for u, z in arch_points(c, .96, 2.18, 1.04, 1.95)], .02, 'marble', smooth=False)
-    for c in (-3.3, -1.1, 1.1, 3.3): box(c - .21, c + .21, y1 - .035, y1 + .315, 1.87, 1.95, 'marble', .01); box(c - .2, c + .2, y1 - .025, y1 + .305, 0, .1, 'marble', .01)
-    box(x0, x1, y1 - .06, y1 + .34, top, top + .1, 'lime', .01)
-    for k in range(24): box(x0 + .05 + k * .285, x0 + .2 + k * .285, y1 - .1, y1, top - .08, top, mat('tuile', (.03, .16, .075), .2, coat=.5), .01)
-    box(x0, x1, y1 + .28, g, 3.45, 3.55, 'ceiling', 0)
-    for k in range(16): cyl((x0 + .2 + k * .43, (y1 + .28 + g) / 2, 3.42), .05, g - y1 - .28, 'woodh', 'y')
-    wall('y', g, -1, x0, x1, 3.45, [arch_points(0, .62, 1.8, .62), rect_points(-2.6, -1.8, 1.1, 2.2), rect_points(1.8, 2.6, 1.1, 2.2)], group='mur2')
-    studded_door('y', g + .05, -1, 0, .62, 2.42); frame('y', g - .02, -1, arch_points(0, .62, 1.8, .62), .11, .03, M('marble'))
-    for a in (-2.6, 1.8): box(a, a + .8, g + .12, g + .15, 1.1, 2.2, 'black', 0); grille('y', g, -1, a, a + .8, 1.1, 2.2, .14)
-    # Side and rear walls
-    wall('x', x0, 1, y0, g, h, [arch_points(.2, .4, 1.55, .4, .62)]); wall('x', x1, -1, y0, g, h)
-    wall('y', y0, 1, x0, x1, h, [arch_points(-1.5, .5, 1.7, .5)]); studded_door('y', y0 - .05, 1, -1.5, .5, 2.2)
-    for a, b, c, d in [(x0 - .22, x0 + .05, y0, g), (x1 - .05, x1 + .22, y0, g), (x0, x1, y0 - .22, y0 + .05)]: box(a, b, c, d, h, h + .07, 'terracotta', .01)
-    # Wall fountain in a niche on the left
-    box(x0 - .19, x0 - .17, -.3, .7, .6, 2.1, 'glaze blue', 0)
-    lathe([(.3, 0), (.36, .05), (.40, .5), (.44, .56), (.44, .6), (.38, .6), (.36, .5), (.001, .45)], 'marble', (x0 + .32, .2, 0)); cyl((x0 + .32, .2, .53), .37, .01, mat('eau', (.03, .12, .13), .03, coat=1))
-    tube([(x0 - .16, .2, 1.05), (x0 + .02, .2, 1.07), (x0 + .08, .2, 1.0)], .016, 'brass'); tube([(x0 + .08, .2, 1.0), (x0 + .11, .2, .8), (x0 + .12, .2, .54)], .006, glass())
-    # Central basin
-    bx, by = .55, 1.45
-    loft([(0, 0, 0, .62, .62, 2), (0, 0, .30, .62, .62, 2), (0, 0, .32, .67, .67, 2), (0, 0, .37, .67, .67, 2), (0, 0, .37, .55, .55, 2), (0, 0, .12, .52, .52, 2)], 'marble', (bx, by, 0), n=8)
-    cyl((bx, by, .31), .54, .01, mat('eau', (.03, .12, .13), .03, coat=1), n=8)
-    lathe([(.12, 0), (.07, .1), (.06, .45), (.09, .52), (.30, .62), (.33, .68), (.31, .68), (.26, .64), (.001, .6)], 'marble', (bx, by, .2))
-    # Planting
-    orange_tree(-1.55, 2.35, 0, 1.15); orange_tree(2.45, 2.3, 0, 1.0); tall_plant(-2.85, 2.5, 0, 1.1)
-    bougainvillea([(x1 - .12, -.9, .1), (x1 - .12, -.7, 1.4), (x1 - .16, -.3, 2.6), (x1 - .22, .5, 3.4), (x1 - .25, 1.5, 3.9)], (.11, .42, .3), 5200)
-    pot(x1 - .3, -.95, .27, .4)
-    for k, (px, py, r, c) in enumerate([(-2.95, 1.5, .17, 'terracotta'), (-2.6, 1.75, .13, 'glaze green'), (2.95, 1.25, .16, 'glaze blue'), (2.9, .75, .13, 'terracotta'), (-3.0, -.95, .2, 'terracotta')]):
-        pot(px, py, r, r * 1.7, c); leaves(blob((px, py, r * 2.6), (r * 1.3, r * 1.3, r * 1.1), 420, k), .07, 'leaf', narrow=.5, seed=k)
-        for p in blob((px, py, r * 2.7), (r * 1.3, r * 1.3, r * 1.1), 26, k + 9): ball(p, .013, 'jasmine' if k % 2 else 'bract')
-    jar(-2.95, -1.7, 0, 1.5); jar(-2.5, -2.2, 0, 1.15)
-    # Low table with tea in the shade
-    cyl((-1.0, .62, .42), .36, .03, 'olive', n=60); lathe([(.16, 0), (.05, .06), (.05, .34), (.13, .405)], 'wood', (-1.0, .62, 0)); tea_tray(-1.0, .62, .435)
-    for px, py in ((-1.7, .75), (-.5, 1.15)):
-        cyl((px, py, .42), .18, .03, 'straw')
-        for b in range(4): c = b * pi / 2 + .6; tube([(px + .13 * math.cos(c), py + .13 * math.sin(c), .41), (px + .18 * math.cos(c), py + .18 * math.sin(c), 0)], .014, 'blue')
-    for c in cs: lantern(c, y1 + .95, 2.35, 3.45, .85)
-    world((.10, .27, .68), (.55, .72, .92), 1.15, ((.90, .95, 1), 1.0)); sun((.52, .42, -.72), 2.9)
-    return dict(cam=(.0, -1.25, 1.55), yaw=0., title='Jardin et patio', second='Galerie', heights=[1.1, 1.6, 4.2], exposure=.8)
-
-
 def balcon():
     x0, x1, y0, y1, h = -2.6, 2.6, -1.35, 1.5, 3.0
     floor(x0, x1, y0, y1)
@@ -121,4 +69,4 @@ def balcon():
     return dict(cam=(-.35, -.35, 1.55), yaw=1.1, pitch=-.2, title='Balcon', second='Muret', heights=[.42, 1.2, 3.5], exposure=.8)
 
 
-ROOMS = [patio, balcon]
+ROOMS = [balcon]

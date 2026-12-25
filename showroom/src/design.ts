@@ -34,7 +34,7 @@ export const SECTIONS: { id: string; name: string; models: Model[] }[] = [
     { id: 'salon-villa', name: 'Villa', start: [null, 'EX-10', 'EX-11'] },
     { id: 'salon-claire', name: 'Clair', start: [null, 'EX-11', 'EX-14'] } ] },
   { id: 'jardin', name: 'Jardin', models: [
-    { id: 'patio', name: 'Médina', start: ['EX-04', 'EX-02', 'EX-13'] } ] },
+    { id: 'jardin-simple', name: 'Petit jardin', start: [null, 'EX-07', 'EX-12'] } ] },
   { id: 'balcon', name: 'Balcon', models: [
     { id: 'balcon', name: 'Sidi Bou', start: ['EX-05', 'EX-05', 'EX-12'] } ] },
 ]
