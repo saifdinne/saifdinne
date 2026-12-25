@@ -1,6 +1,7 @@
 // What a tile is, shared by the page and the server.
 import type { Finish, Motif } from './viewer.ts'
 
+export type Role = 'f' | 'd' | 'l'
 export type Use = 'sol' | 'mur' | 'partout'
 export interface TileData {
   ref: string
@@ -12,6 +13,8 @@ export interface TileData {
   motif: Motif
   /** Dinars per m², or null when the shop does not show it. */
   price: number | null
+  /** A piece of a model sold in several: the id of its clair tile, and what this one is. */
+  of?: string; role?: Role
 }
 export interface Tile extends TileData { id: string; image: string }
 /** `logo` is a small picture written as a data address, or empty. */
@@ -33,7 +36,9 @@ export function checkTile(v: unknown): TileData | string {
   if (motif === 'rosace' && w !== h) return 'Le motif à quatre carreaux demande un carreau carré.'
   const price = t.price === null || t.price === undefined || t.price === '' ? null : Number(t.price)
   if (price !== null && !(price >= 0 && price < 100000)) return 'Le prix n’est pas valable.'
-  return { ref, name, w, h, use, finish, motif, price: price === null ? null : Math.round(price * 1000) / 1000 }
+  const role = oneOf(t.role, ['f', 'd', 'l'] as const), of = role && /^[\w-]{1,40}$/.test(String(t.of ?? '')) ? String(t.of) : null
+  if (of && role === 'l' && w < h) return 'Un listel se pose en longueur : sa largeur est plus grande que sa hauteur.'
+  return { ref, name, w, h, use, finish, motif, price: price === null ? null : Math.round(price * 1000) / 1000, ...(of && role ? { of, role } : {}) }
 }
 
 export function checkShop(v: unknown): Shop | string {

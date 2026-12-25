@@ -92,6 +92,24 @@ test('the owner photographs a tile and a customer sees it from its QR code', asy
   assert.match(await seller.innerText('.current'), /Rouge/)
 })
 
+test('the customer composes a wall from clair, foncé, décor and listel, and the seller gets each piece', async () => {
+  // The owner adds a foncé to the red tile of the first test.
+  const owner = await phone(); await owner.goto(`${URL}#gerant`); await owner.fill('input[type=password]', PASSWORD); await owner.click('text=Entrer')
+  await owner.click('.add >> text="Foncé"'); await owner.setInputFiles('input[capture]', join(state, 'carreau.jpg')); await owner.waitForSelector('.cut img'); await owner.waitForSelector('text=Même taille que le clair : 20 × 20 cm')
+  await owner.fill('label:has-text("Référence") input', 'R 1/b'); await owner.click('text=Publier le carreau'); await owner.waitForSelector('.piece >> text=Rouge foncé')
+  const { tiles } = await (await fetch(`${URL}api/catalogue`)).json() as { tiles: { id: string; ref: string; of?: string; role?: string }[] }, child = tiles.find(t => t.ref === 'R 1/b')!
+  assert.equal(child.role, 'f'); assert.equal(child.of, tiles.find(t => t.ref === 'R 1/a')!.id)
+
+  const p = await phone(); await p.goto(`${URL}#p=salle-de-bain-douche&mur2=${encodeURIComponent('R 1/a')}~0~0&h=2`); await settled(p)
+  assert.equal(await p.locator('.strip .tile:has-text("Rouge")').count(), 1, 'the model is one choice')
+  await p.click('.tile:has-text("Rouge")'); await p.click('.layout:has-text("Moitié")'); await p.waitForURL(/mur2=R%201%2Fa~0~0~200/)
+  await p.click('text=Carreau par carreau'); await p.click('.mesh > div:nth-child(2) .cells button:nth-child(3)'); await p.waitForURL(/~200~[^&]*ccfc/)
+  const before = p.url(), box = (await p.locator('.view canvas').boundingBox())!; await p.click('[aria-label="Pièce à poser"] >> text="Clair"'); await p.mouse.click(box.x + box.width * .4, box.y + box.height * .5); await p.waitForFunction(u => location.href !== u, before)
+  await p.click('text=Terminé'); await p.click('text=Envoyer'); await p.locator('.lines input').first().fill('10')
+  const message = decodeURIComponent((await p.getAttribute('dialog a.primary', 'href'))!), n = [...message.matchAll(/Douche : Rouge.*?, (\d+) pièces/g)].map(m => Number(m[1]))
+  assert.equal(n.length, 2, message); assert.ok(n[0]! + n[1]! >= 275 && n[0]! + n[1]! <= 276, message)
+})
+
 test('chosen tiles stay when the customer compares models of the same room', async () => {
   const p = await phone(); await p.goto(`${URL}#p=cuisine-en-l`); await settled(p)
   await p.click('.zones >> text=Crédence'); await p.click('.strip >> text="Sans"'); await p.click('.models >> text=Bleue'); await settled(p)

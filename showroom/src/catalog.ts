@@ -10,7 +10,8 @@ export class ApiError extends Error {
 }
 
 let local = false
-const EXAMPLES: Tile[] = (examples as TileData[]).map((t, i) => ({ ...t, id: `ex-${i}`, image: `carreaux/${(examples as unknown as { file: string }[])[i]!.file}.webp` }))
+// In the examples `of` names a reference, which is also the tile's id.
+const EXAMPLES: Tile[] = (examples as TileData[]).map((t, i) => ({ ...t, id: t.ref, image: `carreaux/${(examples as unknown as { file: string }[])[i]!.file}.webp` }))
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   let r: Response
