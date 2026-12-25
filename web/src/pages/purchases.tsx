@@ -1,32 +1,35 @@
 import { Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { lineTotal } from '../../../shared/units.ts';
 import type { Permission } from '../../../shared/permissions.ts';
 import { post, uid, useApi, useProducts, type Product, type Row } from '../api.ts';
 import { LEDGER } from '../print.tsx';
 import { Badge, date, dateTime, dt, Empty, Field, FormModal, Loading, Loc, LocationPicker, METHODS, Modal, Num, Page, ProductPicker, qt, qu, Tabs, useAction, useSession } from '../ui.tsx';
 import { PaymentForm } from './customers.tsx';
+import { DocumentList, PhotoButton } from './documents.tsx';
 
 const STATUS: Record<string, [string, 'good' | 'warn' | undefined]> = { draft: ['À approuver', 'warn'], approved: ['Approuvée', undefined], partial: ['Reçue en partie', 'warn'], received: ['Reçue', 'good'], cancelled: ['Annulée', undefined] };
 interface Line { productId: number; name: string; baseUnit: string; units: Product['units']; unitId: number | null; qty: number | null; cost: number | null; locationId: number | null; orderLineId?: number; unitName?: string; left?: number; orderCost?: number | null }
 /** Same rule as the server: preparing an order needs its prices, receiving does not. */
-const seesPrices = (can: (p: Permission) => boolean) => can('purchases.write') || can('costs.view') || can('purchases.approve');
+export const seesPrices = (can: (p: Permission) => boolean) => can('purchases.write') || can('costs.view') || can('purchases.approve');
 
 export function Purchases() {
   const { can } = useSession();
   const [params, setParams] = useSearchParams();
-  const tab = (params.get('onglet') ?? 'commandes') as 'commandes' | 'reappro' | 'fournisseurs';
+  const tab = (params.get('onglet') ?? 'commandes') as 'commandes' | 'documents' | 'reappro' | 'fournisseurs';
   const { data: orders, error } = useApi<Row[]>('/orders');
   const { data: suppliers } = useApi<Row[]>('/suppliers');
   const { data: products } = useProducts();
   const [open, setOpen] = useState<Row | null>(null);
   const [form, setForm] = useState<{ kind: 'order' | 'receive'; order?: Row; supplierId?: number; lines?: Line[] } | null>(null);
+  const mayPhoto = can('stock.receive') && seesPrices(can);
   if (!orders || !suppliers || !products) return <Page title="Achats"><Loading error={error} /></Page>;
-  return <Page title="Achats" actions={<>{can('stock.receive') && seesPrices(can) && <button onClick={() => setForm({ kind: 'receive' })}>Réceptionner sans commande</button>}{can('purchases.write') && <button className="primary" onClick={() => setForm({ kind: 'order' })}>Nouvelle commande</button>}</>}>
-    <Tabs value={tab} onChange={v => setParams({ onglet: v })} items={[['commandes', 'Commandes', orders.filter(o => o.status === 'draft').length], ...(can('purchases.write') ? [['reappro', 'À commander'] as ['reappro', string]] : []), ['fournisseurs', 'Fournisseurs']]} />
+  return <Page title="Achats" actions={<>{mayPhoto && <PhotoButton />}{can('stock.receive') && seesPrices(can) && <button onClick={() => setForm({ kind: 'receive' })}>Réceptionner sans commande</button>}{can('purchases.write') && <button className="primary" onClick={() => setForm({ kind: 'order' })}>Nouvelle commande</button>}</>}>
+    <Tabs value={tab} onChange={v => setParams({ onglet: v })} items={[['commandes', 'Commandes', orders.filter(o => o.status === 'draft').length], ...(mayPhoto ? [['documents', 'Documents'] as ['documents', string]] : []), ...(can('purchases.write') ? [['reappro', 'À commander'] as ['reappro', string]] : []), ['fournisseurs', 'Fournisseurs']]} />
     {tab === 'commandes' && can('stock.receive') && <PendingReceipts />}
     {tab === 'commandes' && <div className="sheet scroll">{orders.length ? <table><thead><tr><th>Commande</th><th>Fournisseur</th><th>État</th><th className="r">Total HT</th></tr></thead><tbody>{orders.map(o => <tr key={o.id} className="click" onClick={() => setOpen(o)}><td><button className="link" onClick={e => { e.stopPropagation(); setOpen(o); }}>{o.number}</button><span className="sub">{date(o.at)}, {o.user}</span></td><td>{o.supplier}</td><td><Badge tone={STATUS[o.status]![1]}>{STATUS[o.status]![0]}</Badge></td><td className="r">{o.total != null && dt(o.total)}</td></tr>)}</tbody></table> : <Empty title="Aucune commande">Créez d'abord un fournisseur, puis votre première commande.</Empty>}</div>}
+    {tab === 'documents' && mayPhoto && <DocumentList />}
     {tab === 'reappro' && <Reorder products={products} onOrder={(supplierId, lines) => setForm({ kind: 'order', supplierId, lines })} />}
     {tab === 'fournisseurs' && <Suppliers suppliers={suppliers} />}
     {open && !form && <OrderView order={orders.find(o => o.id === open.id) ?? open} onClose={() => setOpen(null)} onReceive={o => { setOpen(null); setForm({ kind: 'receive', order: o }); }} />}
@@ -53,8 +56,10 @@ function PendingReceipts() {
   const { data } = useApi<Row[]>('/receipts/pending');
   const { run, busy } = useAction();
   const decide = (id: number, approve: boolean) => run(async () => { const r = await post(`/receipts/${id}/decide`, { approve }); toast(approve ? `Réception ${r.number} enregistrée` : 'Réception refusée'); });
-  return <>{data?.map(r => <section className="sheet" key={r.id}><header><h2>Réception à valider, {r.order}</h2><span className="sub">{r.supplier}, {r.user}, {dateTime(r.at)}{r.doc_number && `, document ${r.doc_number}`}</span></header>
-    <div className="body">{r.reasons.map((x: string) => <p key={x} className="warn">{x}</p>)}<p className="sub">Le stock et la dette ne changent pas avant la décision.</p></div>
+  return <>{data?.map(r => <section className="sheet" key={r.id}><header><h2>Réception à valider · {r.order ?? 'Sans commande'}</h2><span className="sub">{r.supplier}, {r.user}, {dateTime(r.at)}{r.doc_number && `, document ${r.doc_number}`}</span></header>
+    <div className="body">{r.documentId && <div className="split"><Link to={`/achats/documents/${r.documentId}`}>Vérifier le document original</Link>
+      {r.total != null && <strong>À comptabiliser · {dt(r.total)}</strong>}</div>}
+      {r.reasons.map((x: string, index: number) => <p key={index} className="warn">{x}</p>)}<p className="sub">Le stock et la dette ne changent pas avant la décision.</p></div>
     <div className="scroll"><table><tbody>{r.lines.map((l: Row, i: number) => <tr key={i}><td>{l.product}</td><td><Loc code={l.location} /></td><td className="r">{qu(l.qty, l.unit)}{l.ordered != null && <span className="sub">commandé {qt(l.ordered)}, déjà reçu {qt(l.received)}</span>}</td>{l.unitCost != null && <td className="r">{dt(l.unitCost)}{l.orderCost != null && l.orderCost !== l.unitCost && <span className="sub">prévu {dt(l.orderCost)}</span>}</td>}</tr>)}</tbody></table></div>
     {can('purchases.approve') && <div className="body actions"><button disabled={busy} onClick={() => { if (confirm('Refuser cette réception ? Les articles livrés ne seront pas ajoutés au stock.')) decide(r.id, false); }}>Refuser</button><button className="primary" disabled={busy} onClick={() => decide(r.id, true)}>Valider la réception</button></div>}</section>)}</>;
 }
@@ -127,13 +132,13 @@ function Suppliers({ suppliers }: { suppliers: Row[] }) {
     <div className="sheet scroll">{suppliers.length ? <table><thead><tr><th>Fournisseur</th><th>Téléphone</th>{may && <><th className="r">Nous lui devons</th><th /></>}</tr></thead><tbody>{suppliers.map(x => <tr key={x.id}><td>{may ? <button className="link" onClick={() => setOpen(x.id)}>{x.name}</button> : x.name}{!x.active && <> <Badge>Non autorisé</Badge></>}</td><td>{x.phone}</td>{may && <><td className="r">{dt(x.balance)}</td><td className="r"><button onClick={() => setEdit(x)}>Modifier</button></td></>}</tr>)}</tbody></table> : <Empty title="Aucun fournisseur" />}</div>
     {edit && <SupplierForm supplier={edit} onClose={() => setEdit(null)} />}{s && <SupplierView supplier={s} onClose={() => setOpen(null)} />}</>;
 }
-function SupplierForm({ supplier, onClose }: { supplier: Row; onClose: () => void }) {
+export function SupplierForm({ supplier, onClose, onSaved }: { supplier: Row; onClose: () => void; onSaved?: (id: number) => void }) {
   const { toast } = useSession();
   const isNew = !supplier.id;
   const [f, setF] = useState<Record<string, any>>({ name: supplier.name ?? '', phone: supplier.phone ?? '', address: supplier.address ?? '', taxId: supplier.tax_id ?? '', note: supplier.note ?? '', active: supplier.active !== 0 });
   const [opening, setOpening] = useState<number | null>(null);
   const bind = (k: string) => ({ value: f[k], onChange: (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value }) });
-  return <FormModal title={isNew ? 'Nouveau fournisseur' : 'Modifier le fournisseur'} action="Enregistrer" onClose={onClose} onSubmit={async () => { await post('/suppliers', { ...f, id: supplier.id, opening: isNew ? opening ?? undefined : undefined }); toast('Fournisseur enregistré'); onClose(); }}>
+  return <FormModal title={isNew ? 'Nouveau fournisseur' : 'Modifier le fournisseur'} action="Enregistrer" onClose={onClose} onSubmit={async () => { const r = await post<{ id: number }>('/suppliers', { ...f, id: supplier.id, opening: isNew ? opening ?? undefined : undefined }); toast('Fournisseur enregistré'); onSaved?.(r.id); onClose(); }}>
     <Field wide label="Nom"><input required autoFocus {...bind('name')} /></Field><Field label="Téléphone"><input {...bind('phone')} /></Field><Field label="Matricule fiscal"><input {...bind('taxId')} /></Field><Field wide label="Adresse"><input {...bind('address')} /></Field><Field wide label="Note"><input {...bind('note')} /></Field>
     {isNew ? <Field label="Ce que nous lui devons déjà"><Num money value={opening} onChange={setOpening} /></Field> : <label className="check wide"><input type="checkbox" checked={f.active} onChange={e => setF({ ...f, active: e.target.checked })} />Achats autorisés chez ce fournisseur</label>}
   </FormModal>;

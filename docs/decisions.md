@@ -127,3 +127,36 @@ This tells which credit sales have been paid, and so what may be refunded in cas
 ## 19. Goods never arrive on a removed shelf
 
 All stock changes pass through one function, which refuses it. Removing a shelf also clears it as the usual place of articles, so that someone chooses a new one.
+
+## 20. Papers are read on the main PC, and people decide
+
+**Status:** 20 and 21 were made by Claude on 2026-12-24, to be confirmed by saif.
+
+A photo of a purchase paper is turned into a draft by PP-OCRv6 (small), a free reader (Apache 2.0) that runs inside Rackwell. It needs no account, no internet and no payment, and runs on the Rackwell server. Host it on the shop PC to keep images on site. It adds about 50 MB to the program. It replaced Tesseract, which lost figures on photographed papers and could not read handwriting.
+
+Its weakness is accuracy, so nothing relies on it alone. Columns are recognised because quantity × price gives the amount, which works for layouts never seen before. The same arithmetic then points at wrong figures. A value that cannot be read stays empty, and a note written across the page is shown but never used. The quantity delivered is always given by a person, not taken from the paper.
+
+*Not chosen:* an online reading service. The reader here knows no Arabic, and its handwriting was only tried on one real note and on imitations. An online service would probably read those better, but it costs money per page and sends prices and names of suppliers to another company. The reader is one function (`server/ocr.ts`), so it can be replaced if real papers show the need.
+*Revisit when:* a count on about 30 real papers shows that correcting takes longer than typing.
+
+## 21. A paper is not a movement
+
+A document is kept apart from receipts, orders and quotes. Its type limits what it may become, and the server checks it: a quote can never add stock. One document becomes one thing, once. An invoice for goods already received is attached to the receipt, because recording it again would double stock and debt.
+
+The browser can render PDF pages. An optional local vision model can propose a second transcription for handwritten and Arabic papers. Accuracy on shop documents remains unmeasured. One document covers one delivery. An invoice for several deliveries, and credit notes, are kept as photos and handled by hand for now.
+
+## 22. An invoice that does not add up can be accepted, never silently
+
+**Status:** made by Claude on 2026-12-24 from the two problems found in the first version, to be confirmed by saif.
+
+Programs round differently, so a gap of 10 millimes, or 2 per line on long invoices, is not a problem. When everything invoiced has arrived, the debt is the total printed on the invoice, to the millime. When only a part has arrived, it is the value of that part, with the charges and the stamp.
+
+Transport, port, FODEC and similar charges have their own amount and VAT rate. The amount is shared over the cost of the goods, the VAT is only owed. Charges read on the photo are filled in only when they make every total agree.
+
+Any other difference needs a written reason. A person who may approve purchases accepts it directly; the reason of anyone else goes to that person first. A missing number, total, price or VAT rate can never be accepted.
+
+*To check with an accountant:* recoverable VAT is left out of the cost of goods, and FODEC is counted in it.
+
+## 23. A lost photo never costs the data
+
+The daily copy and the restore always bring the database back, and list the papers whose photo is missing or damaged. The list is in Réglages, not in the alarms: a photo lost for good would keep the alarm ringing until nobody looks at it.

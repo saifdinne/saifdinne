@@ -25,10 +25,10 @@ export const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), 
 /** A phone or a tablet: it scans with its camera and prints on the printer of the shop. */
 export const touch = matchMedia('(pointer: coarse)').matches;
 
-async function request(method: string, path: string, body?: unknown, stop?: AbortSignal) {
+async function request(method: string, path: string, body?: unknown, stop?: AbortSignal, wait = 12_000) {
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, { method, signal: AbortSignal.any([AbortSignal.timeout(12_000), ...(stop ? [stop] : [])]), ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+    res = await fetch(`/api${path}`, { method, signal: AbortSignal.any([AbortSignal.timeout(wait), ...(stop ? [stop] : [])]), ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
   } catch (e) {
     if (stop?.aborted) throw e;
     setOnline(false);
@@ -55,8 +55,8 @@ export const useOnline = () => useSyncExternalStore(subscribe, () => online);
 const useVersion = () => useSyncExternalStore(subscribe, () => version);
 
 export const fetchMe = () => request('GET', '/me') as Promise<Me>;
-export async function post<T = Row>(path: string, body: unknown = {}): Promise<T> {
-  const data = await request('POST', path, body);
+export async function post<T = Row>(path: string, body: unknown = {}, wait?: number): Promise<T> {
+  const data = await request('POST', path, body, undefined, wait);
   refresh();
   return data;
 }

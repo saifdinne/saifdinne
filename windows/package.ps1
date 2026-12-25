@@ -11,6 +11,11 @@ Push-Location $out
 npm ci --omit=dev --no-audit --no-fund
 if ($LASTEXITCODE) { throw 'npm ci failed' }
 Remove-Item package-lock.json, .npmrc
+# The library that runs the reader brings 130 MB of variants for browsers. These are the files Node uses.
+Get-ChildItem node_modules\onnxruntime-web -Recurse -File | Where-Object { $_.Name -notin 'package.json', 'README.md', 'ort.node.min.mjs', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm' } | Remove-Item
+# Proves that what is left reads a photo: here, a blank page.
+.\node.exe -e "import jpeg from 'jpeg-js'; import { readPhoto, stopReading } from './server/ocr.ts'; const blank = jpeg.encode({ width: 640, height: 480, data: Buffer.alloc(640 * 480 * 4, 255) }, 80).data; if ((await readPhoto(blank)).lines.length) process.exit(1); await stopReading();"
+if ($LASTEXITCODE) { throw 'the packaged reader does not work' }
 Pop-Location
 # Windows PowerShell 5.1 reads accents correctly only when the file starts with a byte order mark.
 $script = [IO.File]::ReadAllText("$PWD\$out\installer.ps1")

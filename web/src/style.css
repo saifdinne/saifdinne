@@ -162,7 +162,19 @@ dialog > header { display: flex; justify-content: space-between; align-items: ce
 .face { display: grid; gap: 3px; overflow-x: auto; } .face .cell { min-width: 34px; min-height: 34px; padding: 0; border-radius: 3px; font-size: 12px; font-weight: 560; background: var(--ground); border-color: var(--line); color: var(--quiet); } .face .full { background: #a9c6d2; border-color: #86acbc; color: var(--ink); } .face .hit { background: var(--label); border-color: #c79a12; color: var(--label-ink); } .face .cell[aria-pressed=true] { outline: 2px solid var(--act); outline-offset: 1px; }
 .key { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--quiet); padding: 10px 14px; border-top: 1px solid var(--line-soft); } .key i { display: inline-block; width: 13px; height: 13px; border-radius: 3px; margin-right: 6px; vertical-align: -2px; border: 1px solid rgb(0 0 0 / .15); }
 
-@media (max-width: 1000px) { .plan { grid-template-columns: 1fr; } }
+/* Photographed documents */
+.doc { display: grid; grid-template-columns: minmax(280px, 5fr) minmax(0, 8fr); gap: 18px; align-items: start; }
+.doc-photos { position: sticky; top: 14px; max-height: calc(100dvh - 28px); overflow-y: auto; display: grid; gap: 10px; }
+.doc-page { position: relative; display: block; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--sheet); } .doc-page img { display: block; width: 100%; }
+.doc-page mark { position: absolute; background: rgb(247 201 72 / .28); outline: 2px solid #c79a12; border-radius: 2px; pointer-events: none; }
+.strip { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r); background: #fff; } .strip img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; }
+.doc-line { display: grid; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line-soft); border-left: 4px solid transparent; } .doc-line:last-child { border-bottom: 0; } .doc-line.check { border-left-color: var(--label); display: grid; } .doc-line.off { opacity: .6; }
+.doc-line .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 10px; } .doc-line .fields .num { width: 100%; }
+.picks { display: flex; flex-wrap: wrap; gap: 6px; } .picks button { white-space: normal; text-align: left; min-height: 36px; font-weight: 480; }
+
+@media (max-width: 1000px) { .plan, .doc { grid-template-columns: minmax(0, 1fr); } .doc-photos { position: static; max-height: 46dvh; } }
+/* On a phone the line of paper keeps a readable size and slides sideways. */
+@media (max-width: 700px) { .strip-view { overflow-x: auto; } .strip { min-width: 620px; } }
 @media (max-width: 860px) {
   .shell { display: block; }
   .menu-button { display: flex; position: sticky; top: 0; z-index: 30; align-items: center; gap: 10px; background: var(--ink); color: #fff; padding: 6px 12px; min-height: 52px; font-weight: 680; font-stretch: 88%; font-size: 17px; }
@@ -185,3 +197,19 @@ dialog > header { display: flex; justify-content: space-between; align-items: ce
   .paper th { color: #000; } .paper table { margin: 8px 0; } .paper td, .paper th { padding: 3px 4px; } .paper.ticket td:first-child, .paper.ticket th:first-child { padding-left: 0; } .paper.ticket td:last-child, .paper.ticket th:last-child { padding-right: 0; } .paper .center { text-align: center; } .paper .big { font-size: 1.35em; font-weight: 700; } .paper .split { display: flex; justify-content: space-between; gap: 20px; } .paper tr { break-inside: avoid; }
   .tag { width: 50mm; height: 30mm; padding: 1.5mm 2mm; overflow: hidden; break-after: page; display: flex; flex-direction: column; justify-content: space-between; font-size: 9px; line-height: 1.15; } .tag:last-child { break-after: auto; } .tag b { font-size: 10px; } .tag .split { gap: 4px; align-items: baseline; } .tag .big { font-size: 14px; } .tag svg { width: 100%; height: 11mm; } .tag.place { align-items: center; justify-content: center; font-size: 27px; font-weight: 750; font-stretch: 80%; } .tag.place svg { height: 13mm; }
 }
+
+/* Keep the review shortcuts accessible above a long invoice. */
+.invoice-search { margin: 0 0 14px; }
+.invoice-search input { flex: 1 1 240px; min-width: 0; }
+.invoice-search select { width: auto; }
+.invoice-bar { position: sticky; top: 0; z-index: 12; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; padding: 6px 12px; margin-bottom: 12px; border: 1px solid var(--line); background: var(--sheet); border-radius: var(--r); box-shadow: 0 3px 8px #17242b0d; font-size: 14px; }
+.invoice-bar [role=status] { margin-right: auto; font-weight: 600; }
+.invoice-bar button { min-height: 34px; }
+.invoice-bar ~ .doc .doc-photos { top: 62px; max-height: calc(100dvh - 76px); }
+.review-row, #invoice-summary, #read-text { scroll-margin-top: 116px; }
+#read-text .split { padding: 6px 0; border-top: 1px solid var(--line); } #read-text bdi { overflow-wrap: anywhere; }
+.invoice-sum { display: grid; grid-template-columns: repeat(auto-fit,minmax(96px,1fr)); gap: 10px; padding: 12px; background: var(--hover); border-radius: var(--r); }
+.invoice-sum span { color: var(--quiet); font-size: 13px; display: block; }
+.invoice-sum strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+@media (max-width: 1000px) { .invoice-bar ~ .doc .doc-photos { max-height: 40dvh; } }
+@media (max-width: 860px) { .invoice-bar { top: 52px; font-size: 13px; gap: 4px 8px; padding: 4px 8px; } }

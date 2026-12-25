@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { dirname, join } from 'node:path';
 import { buildApp } from './app.ts';
-import { Backups, paths } from './backup.ts';
+import { Backups, paths, photosOf } from './backup.ts';
 import { Db, now } from './db.ts';
 import { addresses, certificate } from './https.ts';
 
@@ -18,7 +18,7 @@ const db = new Db(where.file, (raw, version) => {
   raw.prepare('VACUUM INTO ?').run(join(where.dir, `avant-mise-a-jour-v${version}-${now().replace(/\D/g, '').slice(0, 14)}.db`));
 });
 const backups = new Backups(where);
-const opts: Parameters<typeof buildApp>[1] = { backups };
+const opts: Parameters<typeof buildApp>[1] = { backups, photos: photosOf(where.file) };
 const app = buildApp(db, opts);
 
 let closing = false;

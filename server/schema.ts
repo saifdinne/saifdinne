@@ -260,4 +260,25 @@ UPDATE products SET default_location_id = NULL WHERE default_location_id IN (SEL
 /* Paying an expense from the till and taking money out for the owner are now two permissions. */
 UPDATE roles SET permissions = json_insert(permissions, '$[#]', 'cash.expense') WHERE permissions LIKE '%"cash.use"%';
 UPDATE roles SET permissions = json_insert(permissions, '$[#]', 'cash.withdraw') WHERE permissions LIKE '%"cash.use"%' AND permissions LIKE '%"finance.view"%';
+`, `
+/* Photographed papers. A document is a draft until someone confirms it; only then does it become a receipt, an order or a quote. */
+CREATE TABLE documents (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','done','dismissed')),
+  version INTEGER NOT NULL DEFAULT 1, supplier_id INTEGER REFERENCES suppliers(id), number TEXT NOT NULL DEFAULT '', draft TEXT NOT NULL,
+  result TEXT, decided_by INTEGER REFERENCES users(id), decided_at TEXT
+) STRICT;
+CREATE INDEX documents_open ON documents(status, id);
+CREATE INDEX documents_number ON documents(supplier_id, number);
+/* The photo is a file named after its content, beside the database. What was read from it stays here, unlike the draft that people correct. */
+CREATE TABLE document_pages (
+  id INTEGER PRIMARY KEY, document_id INTEGER NOT NULL REFERENCES documents(id), file TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('reading','read','failed')), reading TEXT
+) STRICT;
+CREATE INDEX document_pages_document ON document_pages(document_id);
+CREATE INDEX document_pages_file ON document_pages(file);
+/* What a supplier writes, and the article and unit it means here. "key" is its reference, or the name it prints. Learned when a document is confirmed. */
+CREATE TABLE supplier_codes (
+  supplier_id INTEGER NOT NULL REFERENCES suppliers(id), key TEXT NOT NULL, product_id INTEGER NOT NULL REFERENCES products(id), unit_id INTEGER REFERENCES product_units(id),
+  at TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), PRIMARY KEY (supplier_id, key)
+) STRICT;
 `];

@@ -6,10 +6,10 @@ This is a first version. It has not been used in a real shop yet. Read [Before r
 
 ## Try it
 
-You need [Node.js](https://nodejs.org) 22.18 or later. Check with `node -v`; `npm install` stops with a message if it is too old. After changing the Node.js version, delete the `node_modules` folder and run `npm install` again.
+You need [Node.js](https://nodejs.org) 22.18 or later. Check with `node -v`; `npm ci` stops with a message if it is too old. After changing the Node.js version, run `npm ci` again. Prefer it to `npm install`, which can rewrite `package-lock.json` and then block `git pull`. Stop Rackwell first: `npm ci` replaces the `node_modules` folder.
 
 ```
-npm install
+npm ci
 npm run build
 npm run demo
 ```
@@ -94,10 +94,48 @@ On Linux or macOS, or to run from the source: `npm ci`, `npm run build`, then `n
 - **Articles:** several units per article (box, metre, kilo), several barcodes, retail and professional prices, price history, synonyms in any language, CSV import and export. One code means one article and one unit; labels are printed for a chosen unit, with its own code and price.
 - **Comptoir:** phone camera, scanner or typed search, typing mistakes tolerated, mixed payments, credit within a limit, invoices that keep the names and addresses of their day, quotes, baskets on hold that can be paid once, choice of the shelf when an article is in several places, returns to the original shelves.
 - **Achats:** orders with approval, partial deliveries, deliveries that differ from the order held for approval, average cost including transport, supplier balances, reorder list.
+- **Documents:** photograph a supplier's invoice, delivery note or quote, or a quote of the shop. Rackwell reads it on the main PC, without internet, and proposes a draft beside the photo. See [Photographed documents](#photographed-documents).
 - **Stock:** every change is a movement that cannot be edited, transfers, reported losses with approval, counts that allow sales to continue.
 - **Plan:** racks in 2D and 3D, location codes such as `A01-02-N3`, "where is this article?".
 - **Caisse, clients, rapports:** till opening and closing, account statements, cheques and bills, margin, sleeping stock, requests not served.
 - **Réglages:** users, roles with 22 permissions, limits, activity log.
+
+## Photographed documents
+
+In **Achats**, "Photographier un document" opens the camera of a phone, or the files on a PC. Nothing changes in stock or accounts before someone confirms.
+
+| Paper | What it becomes |
+|---|---|
+| Invoice or delivery note of a supplier | A receipt, with the quantities counted at the door |
+| Invoice for goods already received | Attached to that receipt. Stock and debt do not change |
+| Quote of a supplier | An order to approve. Never stock |
+| Quote of this shop for a customer | A quote in the counter |
+| Anything else | The photo is kept |
+
+### Receive and verify
+
+1. Photograph a French document or use **Importer un PDF**. One PDF represents one invoice, up to 10 pages and 20 MB. The browser renders the pages separately and sends images to the Rackwell server. Keep the original PDF separately. Check page count and order before receipt. If transfer stops, reopen the draft and add missing pages.
+2. Check the supplier, invoice number, HT/TTC mode and each amount against the paper. Use **À vérifier** to jump to the next incomplete line. When changing supplier, check matches and count again. Correct a misread quantity manually. On a paper that gives only a name and an amount, fill in the quantity; the price of one follows. A crossed-out line is read like any other: remove it. A typed change is saved before internal navigation. If saving fails, stay on the page and retry. Reloading discards local changes.
+3. For an invoice, confirm each VAT rate, including zero, and supply the TTC total. The calculation uses integer millimes, adds the stamp once and rounds at the tax-group level. Small rounding gaps are ignored. Enter transport, port or FODEC under **Frais HT**. For any other difference, correct the figure or write why it is accepted: a manager can then confirm, and anyone else sends it to the manager with that reason. A missing number, total, price or VAT rate always has to be filled in. Do not invent a tax rate just to clear a warning.
+4. Choose **Déjà reçue** to attach an invoice to a delivery recorded earlier, even if the image has no readable rows. This preserves the existing receipt and balance. Review any amount difference separately. A supplier number already attached, pending or received cannot start a second receipt. Use the complete printed reference including any series and year.
+5. For a new delivery, count what arrived, check packs and storage locations, and compare the paper and received totals in **Bilan avant validation**. A change to a counted pack requires a recount. A partial receipt posts only the value of the counted goods, the charges and the entered stamp. Preserve claims for the missing goods separately.
+6. Confirm the summary. Employees without approval rights submit unordered or disputed invoices for approval. The responsible user can inspect the original invoice from **Achats**. Pending and rejected requests leave stock and debt unchanged. Rejected requests can be reopened. Supplier matches are learned only after posting.
+
+Document photos require receiving and purchase price visibility. The document list searches the 200 most recent results, prioritizing open drafts. The product stock projection is indicative while other terminals are selling.
+
+### Optional assistance for handwriting and Arabic
+
+The reader is not tied to one layout: it finds the columns by their titles and by what multiplies, so their order, a discount or VAT column, missing borders, totals above the table, till receipts and lists without prices are handled. What it did not turn into a line stays under **Texte lu**, where each row can be added to the lines with one tap.
+
+The reader inside Rackwell also reads clear handwritten figures and Latin letters, less surely than print. A note written across the page is shown under the photo. It does not read Arabic. For an experimental second reading, install Ollama and a locally installed, image-capable model that supports structured responses on the Rackwell server. Configure Ollama for local-only processing and set `RACKWELL_INVOICE_MODEL` to that model's installed name in the Rackwell process environment. Restart Rackwell. Leave the variable unset to disable the feature. No model is downloaded by Rackwell.
+
+Select **Lecture IA** for one page. Rackwell submits the saved image to the loopback Ollama service on port 11434. Verify the proposed lines, language, decimal placement and tax basis. **Copier au brouillon** replaces the selected page's rows after confirmation and preserves completed header fields. Choose the article, unit and location again and recount. The suggestion carries no stock, supplier, approval or payment instructions. An unavailable model leaves the existing draft intact. Test real handwriting and mixed-language documents on the shop computer before relying on suggestions.
+
+### Recover invoice evidence
+
+Local daily snapshots and the optional second disk each store the referenced images in a sibling folder named after the active database, normally `rackwell-documents`. The browser download contains only the database. Keep both the database and folder when moving a backup. Images may be shared by multiple snapshots and are retained independently of the 30-day database rotation.
+
+With Rackwell stopped, run `npm run restore -- path/to/backup.db`. If the folder has moved, add its path as the second argument. Restore checks each image against its filename. The data always comes back; papers whose photo is missing or damaged are listed at the end, with the folder to copy the photos into if you find them. A photo that is lost before its first copy is listed in **Réglages** and does not stop the backups. Use a fresh destination for a recovery drill, then check sample photos, stock and supplier balances.
 
 ## When the main PC does not answer
 
@@ -113,12 +151,14 @@ These are starting values, chosen so that the shop can work. The owner should co
 | How much cash can an employee hand out for one refund or expense? | 100 DT | Réglages, or the permission "Retirer de l'argent pour le propriétaire" |
 | Who takes money out for the owner? | The administrator | Role permissions |
 | Can an employee do returns? | Yes | Role permission "Faire des retours clients" |
+| Can a paper that does not add up be confirmed? | Yes, after a question. If an employee does it, it shows on the home page under "À vérifier" | Not a setting, see [decision 20](decisions.md) |
 | When does a delivery need approval? | More than ordered, or a price more than 5 % away | Réglages |
 | Who sees supplier prices on orders? | Those who prepare or approve orders. Someone who only receives does not | Role permission "Préparer les commandes fournisseurs" |
 | Can an article be sold when the recorded stock is empty? | Yes, and it shows on the home page. Look at "Stock négatif" and "À vérifier" every day | Not a setting, see [decision 4](decisions.md) |
 
 ## Before real use
 
+- Have an accountant confirm how supplier invoices are recorded: the debt follows what was delivered, with the VAT printed on the paper, plus the stamp duty. A shortage or a credit note is not settled by itself.
 - Have an accountant confirm VAT rates, stamp duty, invoice wording and numbering. The 19 % rate is only a starting value and stamp duty starts at zero.
 - Check the rules for customer data with the INPDP or a lawyer.
 - Try scanning with the phones of the shop, Android and iPhone, on real packaging.
@@ -128,7 +168,7 @@ These are starting values, chosen so that the shop can work. The owner should co
 
 ## Not included
 
-Quotes, labels and account statements print only from a PC. Reservations, serial numbers and warranties, online access, several shops, Arabic screens, and AI features. [Decisions](decisions.md) explains the main choices.
+Quotes, labels and account statements print only from a PC. Reservations, serial numbers and warranties, online access, several shops, Arabic screens and automated multi-receipt reconciliation. [Decisions](decisions.md) explains the main choices.
 
 ## Development
 
@@ -137,7 +177,7 @@ Quotes, labels and account statements print only from a PC. Reservations, serial
 | Command | Checks |
 |---|---|
 | `npm test` | Business rules, API, and real stops: the program is killed during sales, backups are restored |
-| `npm run test:e2e` | The built application in a browser, including selling while the server is off. Needs `npm run build`, and once `npx playwright install chromium` |
+| `npm run test:e2e` | The built application in a browser, including selling while the server is off and reading invented papers. Needs `npm run build`, and once `npx playwright install chromium` |
 | `npm run volume` | Speed with 10,000 articles and a year of sales. Add ` -- 1825` for five years |
 | `npm run lint`, `npm run typecheck` | Code |
 
