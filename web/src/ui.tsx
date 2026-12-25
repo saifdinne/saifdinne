@@ -3,12 +3,13 @@ import { createContext, useContext, useEffect, useId, useMemo, useRef, useState,
 import { createPortal } from 'react-dom';
 import type { Permission } from '../../shared/permissions.ts';
 import { formatMoney, formatQty, formatQtyUnit, normalize, parseMilli } from '../../shared/units.ts';
-import type { Me, Product, Settings } from './api.ts';
-import { codeOwners, searchProducts, sharedCode } from './search.ts';
+import { touch, type Me, type Product, type Settings } from './api.ts';
+import { ScanButton, type Scanned } from './scan.tsx';
+import { codeOwners, readCode, searchProducts, sharedCode } from './search.ts';
 
 export { formatMoney as dt, formatQty as qt, formatQtyUnit as qu };
 
-interface Session { user: NonNullable<Me['user']>; settings: Settings; can: (p: Permission) => boolean; toast: (text: string, bad?: boolean) => void; print: (node: ReactNode, page: 'ticket' | 'a4' | 'label') => void; reloadMe: () => void }
+interface Session { user: NonNullable<Me['user']>; settings: Settings; can: (p: Permission) => boolean; toast: (text: string, bad?: boolean) => void; print: (node: ReactNode, page: 'ticket' | 'a4' | 'label') => Promise<void>; securePort: number | null; reloadMe: () => void }
 export const SessionContext = createContext<Session>(null!);
 export const useSession = () => useContext(SessionContext);
 
@@ -104,6 +105,12 @@ export function Picker<T>({ items, render, onPick, placeholder, autoFocus, label
   </div>;
 }
 export function ProductPicker({ products, onPick, autoFocus, placeholder = 'Nom, référence ou code-barres' }: { products: Product[]; onPick: (p: Product, unitId: number | null) => void; autoFocus?: boolean; placeholder?: string }) {
+  const scan = (code: string): Scanned => {
+    const r = readCode(products, code);
+    if (!r.hit) return { ok: false, text: r.problem };
+    onPick(r.hit.product, r.hit.unitId);
+    return { ok: true, text: r.hit.product.name, done: true };
+  };
   // A scanner presses Enter at once, which takes the first line: so an exact code comes first, and a shared one gives no line at all.
   const items = (q: string) => {
     const hits = codeOwners(products, q);
@@ -111,14 +118,19 @@ export function ProductPicker({ products, onPick, autoFocus, placeholder = 'Nom,
     const list = searchProducts(products, q, 30), exact = hits[0]?.product;
     return exact ? [exact, ...list.filter(p => p !== exact)] : list;
   };
-  return <Picker autoFocus={autoFocus} placeholder={placeholder} items={items} none={q => { const hits = codeOwners(products, q); return hits.length > 1 ? sharedCode(hits) : 'Aucun résultat'; }}
+  return <div className="with-scan"><Picker autoFocus={autoFocus && !touch} placeholder={placeholder} items={items} none={q => { const hits = codeOwners(products, q); return hits.length > 1 ? sharedCode(hits) : 'Aucun résultat'; }}
     onPick={(p, q) => { const hits = codeOwners(products, q); onPick(p, hits.length === 1 && hits[0]!.product === p ? hits[0]!.unitId : null); }}
-    render={p => <><b>{p.name}</b><span className="sub">{p.sku} · {formatQtyUnit(p.qty, p.baseUnit)}</span></>} />;
+    render={p => <><b>{p.name}</b><span className="sub">{p.sku} · {formatQtyUnit(p.qty, p.baseUnit)}</span></>} /><ScanButton small label="Scanner un article" onCode={scan} /></div>;
 }
 export function LocationPicker({ locations, value, onChange, label = 'Emplacement' }: { locations: { id: number; code: string }[]; value: number | null; onChange: (id: number) => void; label?: string }) {
   const current = locations.find(l => l.id === value);
+  const scan = (code: string): Scanned => {
+    const l = locations.find(x => normalize(x.code) === normalize(code));
+    if (l) onChange(l.id);
+    return l ? { ok: true, text: l.code, done: true } : { ok: false, text: `${code} n'est pas un emplacement.` };
+  };
   const items = useMemo(() => (q: string) => locations.filter(l => normalize(l.code).includes(normalize(q))).slice(0, 40), [locations]);
-  return <div className="chosen">{current && <Loc code={current.code} />}<Picker label={label} placeholder={current ? 'Changer' : 'Code, ex. A01-02-N3'} items={items} render={l => <Loc code={l.code} />} onPick={l => onChange(l.id)} /></div>;
+  return <div className="chosen">{current && <Loc code={current.code} />}<Picker label={label} placeholder={current ? 'Changer' : 'Code, ex. A01-02-N3'} items={items} render={l => <Loc code={l.code} />} onPick={l => onChange(l.id)} /><ScanButton small label="Scanner un emplacement" onCode={scan} /></div>;
 }
 
 /** Bars for daily totals. One series, so the title names it and there is no legend. */

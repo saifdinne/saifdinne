@@ -102,6 +102,6 @@ db.raw.close();
 console.log('Démonstration avec des données inventées. Comptes : patron ou vendeur, mot de passe demo1234');
 process.env.RACKWELL_DB = file;
 process.env.RACKWELL_BACKUPS = resolve('data/demo-backups');
-// The demo password is public, so the demo only answers on this computer.
-process.env.HOST ??= '127.0.0.1';
+// The demo password is public, so the demo only answers on this computer unless asked otherwise.
+process.env.HOST ??= process.argv.includes('--phones') ? '0.0.0.0' : '127.0.0.1';
 await import('./index.ts');
