@@ -2,7 +2,7 @@ import { BarChart3, Boxes, ClipboardList, Home, LogOut, Map as MapIcon, Menu, Pr
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import type { Permission } from '../../shared/permissions.ts';
-import { fetchMe, isOffline, isOwn, loadWaiting, post, sendWaiting, useOnline, useWaiting, type Me } from './api.ts';
+import { fetchMe, isOffline, isOwn, loadWaiting, post, sendWaiting, syncProducts, useOnline, useWaiting, type Me } from './api.ts';
 import { Admin } from './pages/admin.tsx';
 import { Cash } from './pages/cash.tsx';
 import { Customers, CustomerPage } from './pages/customers.tsx';
@@ -114,6 +114,15 @@ function Shell({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
     const t = setInterval(tick, 8000);
     return () => clearInterval(t);
   }, [waiting, online, user.id, shop]);
+
+  // Prices and stock change on other devices too. Only the differences are loaded.
+  useEffect(() => {
+    const follow = () => { if (document.visibilityState === 'visible') syncProducts(); };
+    const t = setInterval(follow, 20_000);
+    document.addEventListener('visibilitychange', follow);
+    window.addEventListener('focus', follow);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', follow); window.removeEventListener('focus', follow); };
+  }, []);
 
   const items = NAV.filter(([, , , p]) => !p || session.can(p));
   const mine = waiting.filter(w => isOwn(w, user.id, shop));

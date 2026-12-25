@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { normalize } from '../../../shared/units.ts';
 import { post, uid, useApi, useCustomers, type Customer } from '../api.ts';
+import { Correct, type Fix } from './correct.tsx';
 import { LEDGER, Statement } from '../print.tsx';
 import { Badge, date, dt, Empty, Field, FormModal, Loading, METHODS, Num, Page, useSession } from '../ui.tsx';
 
@@ -59,15 +60,17 @@ export function CustomerPage() {
   const { data: customers, error } = useCustomers();
   const { data: d } = useApi(`/customers/${id}`);
   const [modal, setModal] = useState<'edit' | 'pay' | null>(null);
+  const [fix, setFix] = useState<Fix | null>(null);
   const c = customers?.find(x => x.id === id);
   if (!c || !d) return <Page title="Client"><Loading error={error ?? (customers && !c ? 'Client introuvable.' : undefined)} /></Page>;
   return <Page title={c.name} actions={<>{can('customers.write') && <button onClick={() => setModal('edit')}>Modifier</button>}<button onClick={() => print(<Statement customer={c} entries={d.entries} shop={settings} />, 'a4')}>Imprimer le relevé</button>{c.balance > 0 && can('sales.sell') && <button className="primary" onClick={() => setModal('pay')}>Recevoir un paiement</button>}</>}>
     <div className="stats"><div><span>{c.balance < 0 ? 'Avoir du client' : 'Reste à payer'}</span><b>{dt(Math.abs(c.balance))}</b></div><div><span>Plafond de crédit</span><b>{dt(c.creditLimit)}</b></div><div><span>Téléphone</span><b>{c.phone || 'Non renseigné'}</b></div></div>
     <div className="cols">
-      <section className="sheet"><header><h2>Compte</h2></header>{d.entries.length ? <table><tbody>{d.entries.map((e: any) => <tr key={e.id}><td>{LEDGER[e.type]} {e.type !== 'payment' && e.ref}<span className="sub">{date(e.at)}{e.type === 'payment' && `, ${METHODS[e.note] ?? ''}`}</span></td><td className={`r ${e.amount < 0 ? 'good' : ''}`}>{dt(e.amount)}</td><td className="r sub">{dt(e.balance)}</td></tr>)}</tbody></table> : <div className="body sub">Aucune opération à crédit.</div>}</section>
+      <section className="sheet"><header><h2>Compte</h2></header>{d.entries.length ? <div className="scroll"><table><tbody>{d.entries.map((e: any) => <tr key={e.id}><td>{LEDGER[e.type]} {!['payment', 'correction'].includes(e.type) && e.ref}<span className="sub">{date(e.at)}{e.type === 'payment' && `, ${METHODS[e.note] ?? ''}`}{e.type === 'correction' && `, ${e.note}`}</span></td><td className={`r ${e.amount < 0 ? 'good' : ''}`}>{dt(e.amount)}</td><td className="r sub">{dt(e.balance)}</td>{can('admin') && <td className="r">{e.current > 0 && <button onClick={() => setFix({ kind: 'entry', target: e.id, label: `${LEDGER[e.type]} du ${date(e.at)}`, current: e.current })}>Corriger</button>}</td>}</tr>)}</tbody></table></div> : <div className="body sub">Aucune opération à crédit.</div>}</section>
       <section className="sheet"><header><h2>Achats</h2></header>{d.sales.length ? <table><tbody>{d.sales.map((s: any) => <tr key={s.id}><td><Link to={`/ventes/${s.id}`}>{s.number}</Link><span className="sub">{date(s.at)}{s.project && `, ${s.project}`}</span></td><td className="r">{dt(s.total)}</td></tr>)}</tbody></table> : <div className="body sub">Aucun achat pour l'instant.</div>}</section>
       {d.projects.length > 0 && <section className="sheet"><header><h2>Chantiers</h2></header><table><tbody>{d.projects.map((p: any) => <tr key={p.project}><td>{p.project}<span className="sub">{p.n} achat{p.n > 1 ? 's' : ''}</span></td><td className="r">{dt(p.total)}</td></tr>)}</tbody></table></section>}
     </div>
+    {fix && <Correct {...fix} onClose={() => setFix(null)} />}
     {modal === 'edit' && <CustomerForm customer={c} onClose={() => setModal(null)} />}
     {modal === 'pay' && <PaymentForm title={`Paiement de ${c.name}`} max={c.balance} path="/customers/pay" extra={{ customerId: id }} onClose={() => setModal(null)} />}
   </Page>;

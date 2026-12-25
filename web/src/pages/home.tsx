@@ -10,7 +10,7 @@ export function HomePage() {
   if (!d) return <Page title={`Bonjour ${user.name}`}><Loading error={error} /></Page>;
   const today = d.days?.at(-1);
   const tasks: [number, string, string][] = ([
-    [d.pendingAdjustments, 'Écarts de stock à valider', '/stock?onglet=valider'], [d.pendingCounts, 'Comptages à valider', '/stock?onglet=comptage'], [d.draftOrders, 'Commandes à approuver', '/achats'], [d.pendingReceipts, 'Réceptions différentes de la commande, à valider', '/achats?onglet=commandes'], [d.openDocuments, 'Documents photographiés à vérifier', '/achats?onglet=documents'],
+    [d.pendingAdjustments, 'Écarts de stock à valider', '/stock?onglet=valider'], [d.pendingCounts, 'Comptages à valider', '/stock?onglet=comptage'], [d.draftOrders, 'Commandes à approuver', '/achats'], [d.pendingReceipts, 'Réceptions à valider', '/achats?onglet=commandes'], [d.openDocuments, 'Documents photographiés à vérifier', '/achats?onglet=documents'],
     [d.sharedCodes, 'Codes utilisés par plusieurs articles', '/articles?filtre=codes'],
     [d.noPrice, 'Articles sans prix de vente', '/articles?filtre=prix'], [d.dueSoon ?? 0, 'Traites à échéance sous 7 jours', '/rapports?onglet=cheques'],
   ] as [number, string, string][]).filter(([n]) => n > 0);
@@ -29,7 +29,7 @@ export function HomePage() {
         <table><tbody>{d.negative.map((p: any, i: number) => <tr key={i}><td><Link to={`/articles/${p.id}`}>{p.name}</Link></td><td><Loc code={p.code} /></td><td className="r bad">{qu(p.qty, p.base_unit)}</td></tr>)}</tbody></table></section>}
       {d.days && <section className="sheet"><header><h2>Ventes des 14 derniers jours</h2></header><div className="body"><DayBars days={d.days} /></div></section>}
       {d.review?.length > 0 && <section className="sheet"><header><h2>À vérifier{d.toReview > d.review.length && ` (${d.toReview})`}</h2>{can('admin') && <Link to="/reglages?onglet=journal">Voir le journal</Link>}</header>
-        <table><tbody>{d.review.map((r: any) => <tr key={r.id}><td>{describe(r)}<span className="sub">{r.user}, {dateTime(r.at)}</span></td><td className="r"><button disabled={busy} onClick={() => run(() => post(`/audit/${r.id}/reviewed`))}>Vu</button></td></tr>)}</tbody></table></section>}
+        <table><tbody>{d.review.map((r: any) => <tr key={r.id}><td>{describe(r)}<span className="sub">{r.user ?? 'Poste principal'}, {dateTime(r.at)}</span></td><td className="r"><button disabled={busy} onClick={() => run(() => post(`/audit/${r.id}/reviewed`))}>Vu</button></td></tr>)}</tbody></table></section>}
     </div>
   </Page>;
 }
@@ -41,5 +41,6 @@ function describe(r: any) {
   if (r.entity === 'receipt') return `Réception sans commande : ${x.number}, ${dt(x.total)}`;
   if (r.entity === 'document') return <Link to={`/achats/documents/${r.entity_id}`}>Document {x.number} : {x.flags?.join(' ')}</Link>;
   if (r.entity === 'payment') return `Paiement impayé : ${dt(x.amount)}`;
+  if (x.flags) return `${x.name} : ${x.flags.join(' ')}`;
   return `${ACTIONS[r.action] ?? r.action}`;
 }

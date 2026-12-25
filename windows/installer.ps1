@@ -5,10 +5,11 @@
 
   -Copie D:\Sauvegardes   garde aussi chaque sauvegarde dans ce dossier (clé USB, autre disque)
   -Restaurer rackwell-2026-12-22.db   remet une sauvegarde à la place des données actuelles
+  -MotDePasse patron      crée un nouveau mot de passe pour cet administrateur (? donne la liste)
   -Desinstaller           retire le programme et garde les données
 #>
 #Requires -RunAsAdministrator
-param([string]$Copie, [string]$Restaurer, [switch]$Desinstaller, [int]$Port = 3000, [int]$Attente = 60)
+param([string]$Copie, [string]$Restaurer, [string]$MotDePasse, [switch]$Desinstaller, [int]$Port = 3000, [int]$Attente = 60)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -53,8 +54,17 @@ if ($Desinstaller) {
   return
 }
 
-if ($Restaurer) {
+if ($Restaurer -or $MotDePasse) {
   $current = Get-ChildItem (Join-Path $app 'versions') -Directory | Sort-Object CreationTime -Descending | Select-Object -First 1
+  if (-not $current) { throw "Rackwell n'est pas installé sur ce poste." }
+}
+if ($MotDePasse) {
+  $env:RACKWELL_DB = Join-Path $data 'rackwell.db'
+  & "$($current.FullName)\node.exe" "$($current.FullName)\server\password.ts" $MotDePasse
+  if ($LASTEXITCODE) { throw "Aucun mot de passe n'a été changé." }
+  return
+}
+if ($Restaurer) {
   Stop-Rackwell
   $env:RACKWELL_DB = Join-Path $data 'rackwell.db'
   & "$($current.FullName)\node.exe" "$($current.FullName)\server\restore.ts" $Restaurer

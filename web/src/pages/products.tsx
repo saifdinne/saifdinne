@@ -7,6 +7,7 @@ import { ScanButton } from '../scan.tsx';
 import { codeOwners, readCode, searchProducts, sharedCode, withSharedCodes } from '../search.ts';
 import { listPrice } from '../price.ts';
 import { Badge, date, dateTime, dt, Empty, Field, FormModal, Loading, Loc, LocationPicker, Num, Page, qt, qu, useAction, useSession } from '../ui.tsx';
+import { Correct } from './correct.tsx';
 
 export function Products() {
   const { can } = useSession();
@@ -55,6 +56,7 @@ export function ProductPage() {
   const p = products?.find(x => x.id === Number(id));
   const [f, setF] = useState<Form | null>(null);
   const [tags, setTags] = useState(false);
+  const [fix, setFix] = useState(false);
   const { run, busy } = useAction();
   const navigate = useNavigate();
   useEffect(() => {
@@ -74,7 +76,7 @@ export function ProductPage() {
   });
   return <Page title={isNew ? 'Nouvel article' : p!.name} actions={!isNew && <><Link className="button" to={`/plan?article=${p!.id}`}>Voir sur le plan</Link><button onClick={() => setTags(true)}>Imprimer des étiquettes</button></>}>
     {!isNew && <div className="stats"><div><span>Stock total</span><b className={p!.qty < 0 ? 'bad' : ''}>{qu(p!.qty, p!.baseUnit)}</b></div><div><span>Emplacements</span>{p!.stock.length ? p!.stock.map(s => <div key={s.locationId}><Loc code={s.code} /> {qt(s.qty)}</div>) : <b>Aucun</b>}</div>
-      {p!.avgCost !== undefined && <><div><span>Coût moyen HT</span><b>{p!.avgCost ? dt(Math.round(p!.avgCost / 1000)) : 'Inconnu'}</b></div><div><span>Marge HT par {p!.baseUnit}</span><b>{margin != null ? `${dt(Math.round(margin))}` : 'Inconnue'}</b></div></>}</div>}
+      {p!.avgCost !== undefined && <><div><span>Coût moyen HT</span><b>{p!.avgCost ? dt(Math.round(p!.avgCost / 1000)) : 'Inconnu'}</b>{can('admin') && <> <button className="link" onClick={() => setFix(true)}>Corriger</button></>}</div><div><span>Marge HT par {p!.baseUnit}</span><b>{margin != null ? `${dt(Math.round(margin))}` : 'Inconnue'}</b></div></>}</div>}
     <form onSubmit={e => { e.preventDefault(); save(); }}><fieldset disabled={!write} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <div className="cols">
         <section className="sheet"><header><h2>Fiche</h2></header><div className="body grid">
@@ -107,6 +109,7 @@ export function ProductPage() {
       {history.purchases.length > 0 && <section className="sheet"><header><h2>Derniers achats</h2></header><table><tbody>{history.purchases.map((m: Row, i: number) => <tr key={i}><td>{m.supplier}<span className="sub">{date(m.at)}, {m.number}</span></td><td className="r">{qu(m.qty, m.unit_name)}</td><td className="r">{dt(m.unit_cost)} HT</td></tr>)}</tbody></table></section>}
       <section className="sheet"><header><h2>Historique des prix</h2></header>{history.prices.length ? <table><tbody>{history.prices.map((h: Row) => <tr key={h.id}><td>{FIELD[h.field] ?? h.field.replace('price:', 'Prix ')}<span className="sub">{date(h.at)}, {h.user}</span></td><td className="r">{h.old_value != null && `${dt(h.old_value)} → `}{h.new_value != null ? dt(h.new_value) : 'retiré'}</td></tr>)}</tbody></table> : <div className="body sub">Aucun changement.</div>}</section>
     </div></>}
+    {fix && <Correct kind="cost" target={p!.id} label={`Coût moyen HT par ${p!.baseUnit}`} current={Math.round((p!.avgCost ?? 0) / 1000)} hint="Les ventes déjà faites gardent leur coût." onClose={() => setFix(false)} />}
     {tags && <TagForm product={p!} products={products} onClose={() => setTags(false)} onPrint={(unitId, n) => { setTags(false); print(<ProductTags product={p!} unitId={unitId} copies={n} />, 'label'); }} />}
   </Page>;
 }
@@ -136,11 +139,12 @@ export function ImportPage() {
     setCsv(text); setName(file.name);
     run(async () => setResult(await post('/products/import', { csv: text, dryRun: true })));
   };
-  const template = 'data:text/csv;charset=utf-8,' + encodeURIComponent("\ufeffRéférence;Désignation;Catégorie;Marque;Caractéristiques;Synonymes;Unité;Prix;Prix pro;Prix d'achat;Code-barres;Stock min;Stock max;Stock;Emplacement\r\n;Vis à bois 4x40;Visserie;;Zinguée;vis bois;pièce;0,150;0,120;0,080;;500;3000;1200;MAGASIN\r\n");
+  const template = 'data:text/csv;charset=utf-8,' + encodeURIComponent("\ufeffRéférence;Désignation;Catégorie;Marque;Caractéristiques;Synonymes;Unité;Prix;Prix pro;Prix d'achat;TVA;Code-barres;Stock min;Stock max;Stock;Emplacement\r\n;Vis à bois 4x40;Visserie;;Zinguée;vis bois;pièce;0,150;0,120;0,080;19;;500;3000;1200;MAGASIN\r\n");
   return <Page title="Importer des articles">
-    <section className="sheet"><header><h2>1. Préparez le fichier</h2><a className="button" href={template} download="modele-articles.csv">Télécharger le modèle</a></header><div className="body">Remplissez le modèle dans Excel, puis enregistrez-le au format CSV. Seule la colonne « Désignation » est obligatoire. Le prix d'achat est hors taxe. Une référence déjà connue met l'article à jour, sans toucher à son stock.</div></section>
+    <section className="sheet"><header><h2>1. Préparez le fichier</h2><a className="button" href={template} download="modele-articles.csv">Télécharger le modèle</a></header><div className="body">Remplissez le modèle dans Excel, puis enregistrez-le au format CSV. Seule la colonne « Désignation » est obligatoire. Les prix de vente sont TTC, le prix d'achat est hors taxe, la TVA est un taux comme 19 ou 7. Une référence déjà connue met l'article à jour, sans toucher à son stock.</div></section>
     <section className="sheet"><header><h2>2. Choisissez le fichier</h2></header><div className="body"><input type="file" aria-label="Fichier CSV" accept=".csv,text/csv,text/plain" onChange={e => { const file = e.target.files?.[0]; if (file) read(file); }} /></div></section>
     {result && <section className="sheet"><header><h2>3. Vérifiez</h2><span className="sub">{name}</span></header><div className="body">
+      {result.warnings.map((w: string) => <div key={w} className="notice warn">{w}</div>)}
       {result.errors.length ? <><div className="notice bad">{result.errors.length} ligne{result.errors.length > 1 ? 's' : ''} à corriger. Rien n'a été enregistré.</div><table><tbody>{result.errors.slice(0, 50).map((e: Row) => <tr key={e.row}><td className="nowrap">Ligne {e.row}</td><td>{e.message}</td></tr>)}</tbody></table></>
         : <><div className="notice good">Le fichier est correct : {result.created} à créer, {result.updated} à mettre à jour.</div><button className="primary" disabled={busy} onClick={() => run(async () => { const r = await post('/products/import', { csv, dryRun: false }); if (r.saved) { toast(`${r.created} créés, ${r.updated} mis à jour`); navigate('/articles'); } else setResult(r); })}>Importer</button></>}
     </div></section>}

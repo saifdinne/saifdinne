@@ -143,8 +143,8 @@ function order(w: World, qty = 10 * DT, unitCost = DT) {
   const o = purchases.saveOrder(w.employee, { id: uid(), supplierId: w.supplierId, note: '', lines: [{ productId, unitId: null, qty, unitCost }] });
   purchases.setOrderStatus(w.admin, o.id, 'approved');
   const orderLineId = w.db.get('SELECT id FROM purchase_order_lines WHERE order_id = ?', o.id)!.id as number;
-  const deliver = (ctx: Ctx, qtys: number[], over: { unitCost?: number | null; docNumber?: string } = {}) => purchases.receive(ctx, { id: uid(), supplierId: w.supplierId, orderId: o.id, docNumber: over.docNumber ?? '', extraCost: 0,
-    lines: qtys.map(q => ({ productId, unitId: null, orderLineId, qty: q, unitCost: over.unitCost === undefined ? DT : over.unitCost, locationId: 1 })) });
+  const deliver = (ctx: Ctx, qtys: number[], over: { unitCost?: number | null; docNumber?: string; extraCost?: number; orderId?: null } = {}) => purchases.receive(ctx, { id: uid(), supplierId: w.supplierId, orderId: over.orderId === null ? null : o.id, docNumber: over.docNumber ?? '', extraCost: over.extraCost ?? 0,
+    lines: qtys.map(q => ({ productId, unitId: null, orderLineId: over.orderId === null ? null : orderLineId, qty: q, unitCost: over.unitCost === undefined ? DT : over.unitCost, locationId: 1 })) });
   const state = () => w.db.get('SELECT status FROM purchase_orders WHERE id = ?', o.id)!.status;
   return { productId, deliver, state };
 }
@@ -184,6 +184,21 @@ test('a price far from the order waits for approval, a small difference does not
   assert.equal(o.deliver(w.employee, [DT], { unitCost: 1050 }).pending, false);
   assert.equal(o.deliver(w.employee, [DT], { unitCost: 1060 }).pending, true);
   assert.equal(o.deliver(w.employee, [DT], { unitCost: 900 }).pending, true);
+});
+
+test('an employee cannot add debt that nobody approved: charges, or a delivery without an order', () => {
+  const w = world(), o = order(w);
+  const owed = () => purchases.listSuppliers(w.admin)[0]!.balance;
+  for (const over of [{ extraCost: 5000 * DT }, { extraCost: 1 }, { orderId: null }] as const) {
+    assert.equal(o.deliver(w.employee, [DT], over).pending, true);
+    assert.deepEqual([w.qty(o.productId), owed()], [0, 0]);
+  }
+  const waiting = purchases.pendingReceipts(w.admin);
+  assert.deepEqual(waiting.map(p => /Transport.*DT|sans commande/.test(p.reasons.join())), [true, true, true]);
+  purchases.decideReceipt(w.admin, waiting[0]!.id, false);
+  purchases.decideReceipt(w.admin, waiting[2]!.id, true);
+  assert.deepEqual([w.qty(o.productId), owed()], [DT, 1190]);
+  assert.equal(o.deliver(w.admin, [DT], { extraCost: 2 * DT }).pending, false);
 });
 
 test('someone who only receives never sees or sets a purchase price', () => {

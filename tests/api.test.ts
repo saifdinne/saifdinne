@@ -29,8 +29,9 @@ test('an employee cannot reach costs, finance or administration', async () => {
   const [product] = (await call('GET', '/products', undefined, employee)).body;
   assert.equal(product.name, 'Vis');
   assert.ok(!('avgCost' in product));
-  for (const url of ['/admin', '/audit', '/backup', '/export/products.csv', '/payments/pending', '/reports?from=2026-01-01&to=2026-01-02']) assert.equal((await call('GET', url, undefined, employee)).status, 403, url);
+  for (const url of ['/admin', '/audit', '/backup', '/export/products.csv', '/payments/pending', '/reports?from=2026-01-01&to=2026-01-02', '/spending?from=2026-01-01&to=2026-01-02']) assert.equal((await call('GET', url, undefined, employee)).status, 403, url);
   assert.equal((await call('POST', '/settings', { shopName: 'x', stampDuty: 0, maxDiscount: 100, adjustmentLimit: 0, vatRate: 0 }, employee)).status, 403);
+  assert.equal((await call('POST', '/corrections', { id: 'correction-1', kind: 'cost', target: 1, amount: 1, reason: 'essai' }, employee)).status, 403);
   assert.ok(!('receivables' in (await call('GET', '/home', undefined, employee)).body));
 });
 

@@ -20,6 +20,18 @@ test('the same sale sent twice is recorded once', () => {
   assert.equal(w.db.get('SELECT SUM(amount) AS v FROM cash_movements')!.v, 4 * DT);
 });
 
+test('a price changed on another device stops the sale until the seller has seen it', () => {
+  const w = world(), id = w.product({ price: 25 * DT });
+  const seen = (listPrice: number, over = {}) => { const s = w.sale(id, DT, listPrice, over); return { ...s, lines: [{ ...s.lines[0]!, listPrice }] }; };
+  w.db.run('UPDATE products SET price = ? WHERE id = ?', 10 * DT, id);
+  const old = seen(25 * DT);
+  assert.throws(() => createSale(w.employee, old), (e: any) => e.code === 'price_changed' && e.message.includes('10'));
+  assert.equal(w.db.get('SELECT COUNT(*) AS n FROM sales')!.n, 0);
+  createSale(w.employee, { ...seen(10 * DT), id: old.id });
+  createSale(w.employee, seen(25 * DT, { offline: true })); // already happened, so it is kept
+  assert.deepEqual(w.db.all('SELECT total FROM sales ORDER BY rowid').map(s => s.total), [10 * DT, 25 * DT]);
+});
+
 test('two employees sell the last item: both sales stand and the gap shows', () => {
   const w = world();
   const id = w.product();

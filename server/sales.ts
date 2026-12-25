@@ -9,7 +9,7 @@ export interface SaleInput {
   id: string; docType: 'ticket' | 'invoice'; customerId: number | null; project: string; offline: boolean; draftId?: number | null;
   /** Milliseconds since the sale was made, for one made offline. An age, not a date: the clock of a phone can be wrong. */
   madeAgo?: number;
-  lines: { productId: number | null; unitId: number | null; label?: string; qty: number; unitPrice: number; /** Shelf named by the seller. Otherwise the shop comes first, then the largest stock. */ locationId?: number | null }[];
+  lines: { productId: number | null; unitId: number | null; label?: string; qty: number; unitPrice: number; /** Normal price that the seller had on screen. */ listPrice?: number; /** Shelf named by the seller. Otherwise the shop comes first, then the largest stock. */ locationId?: number | null }[];
   payments: { method: Method; amount: number; reference: string; dueDate: string | null }[];
 }
 
@@ -46,6 +46,8 @@ export function createSale(caller: Ctx, input: SaleInput) {
       }
       const u = unitOf(ctx, l.productId, l.unitId);
       const list = customer?.kind === 'pro' && u.proPrice != null ? u.proPrice : u.price;
+      // A price can change on another device while the basket is open. The seller sees the new one before the customer pays.
+      if (!input.offline && l.listPrice != null && l.listPrice !== list) fail(`Le prix de « ${u.product.name} » a changé : ${formatMoney(list)}. Vérifiez le panier, puis encaissez de nouveau.`, 'price_changed', 409);
       const floor = Math.ceil((list * (100 - conf.maxDiscount)) / 100);
       if (!can(ctx, 'sales.discount')) {
         rule(list === 0, `« ${u.product.name} » n'a pas encore de prix de vente.`, 'no_price');

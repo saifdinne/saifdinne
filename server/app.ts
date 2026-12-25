@@ -10,6 +10,7 @@ import { formatQty } from '../shared/units.ts';
 import * as auth from './auth.ts';
 import type { Backups } from './backup.ts';
 import * as catalog from './catalog.ts';
+import { correct, listSpending } from './corrections.ts';
 import { Documents, type Reader } from './documents.ts';
 import { AppError, audit, need, now, settings, today, type Ctx, type Db } from './db.ts';
 import { addresses } from './https.ts';
@@ -173,7 +174,7 @@ export function buildApp(db: Db, opts: { dist?: string; backups?: Backups; /** F
   post('/customers/pay', z.object({ id: opId, customerId: id, method, amount: paid, reference: text, dueDate }), (ctx, b) => money.customerPayment(ctx, b));
   post('/sales', z.object({
     id: opId, docType: z.enum(['ticket', 'invoice']), customerId: id.nullable().default(null), project: text, offline: z.boolean().default(false), madeAgo: z.number().int().min(0).max(1e12).optional(), draftId: id.nullable().optional(),
-    lines: z.array(z.object({ productId: id.nullable(), unitId: id.nullable().default(null), label: z.string().max(200).optional(), qty, unitPrice: amount, locationId: id.nullable().optional() })).min(1).max(300),
+    lines: z.array(z.object({ productId: id.nullable(), unitId: id.nullable().default(null), label: z.string().max(200).optional(), qty, unitPrice: amount, listPrice: amount.optional(), locationId: id.nullable().optional() })).min(1).max(300),
     payments: z.array(z.object({ method, amount: paid, reference: text, dueDate })).max(10),
   }), (ctx, b) => sales.createSale(ctx, b));
   get('/sales', (ctx, r) => { need(ctx, 'sales.sell'); return sales.listSales(ctx, day.parse(r.query.from ?? today()), day.parse(r.query.to ?? today()), String(r.query.q ?? '').slice(0, 100)); });
@@ -194,6 +195,8 @@ export function buildApp(db: Db, opts: { dist?: string; backups?: Backups; /** F
   post('/cash/open', z.object({ opening: amount }), (ctx, b) => money.openCash(ctx, b.opening));
   post('/cash/close', z.object({ counted: amount, note: text }), (ctx, b) => money.closeCash(ctx, b.counted, b.note));
   post('/expenses', z.object({ id: opId, category: name, amount: paid, note: text, fromTill: z.boolean() }), (ctx, b) => money.addExpense(ctx, b));
+  get('/spending', (ctx, r) => listSpending(ctx, day.parse(r.query.from), day.parse(r.query.to)));
+  post('/corrections', z.object({ id: opId, kind: z.enum(['entry', 'expense', 'withdrawal', 'cost']), target: id, amount, reason: z.string().trim().min(3, 'Indiquez le motif de la correction.').max(300) }), (ctx, b) => correct(ctx, b));
   get('/payments/pending', ctx => money.pendingPayments(ctx));
   post('/payments/:id/settle', z.object({ ok: z.boolean() }), (ctx, b, p) => money.settlePayment(ctx, num(p.id), b.ok));
   get('/home', ctx => ({ ...reports.home(ctx), backupProblems: ctx.user.permissions.has('admin') ? opts.backups?.status.problems ?? [] : [] }));
@@ -231,8 +234,8 @@ export function buildApp(db: Db, opts: { dist?: string; backups?: Backups; /** F
     const ctx = ctxOf(req);
     need(ctx, 'admin');
     const m = (v: number | null | undefined) => (v == null ? '' : (v / 1000).toFixed(3).replace('.', ','));
-    const rows = [['Référence', 'Désignation', 'Catégorie', 'Marque', 'Caractéristiques', 'Synonymes', 'Unité', 'Prix', 'Prix pro', "Prix d'achat", 'Code-barres', 'Stock min', 'Stock max', 'Quantité totale'],
-      ...catalog.listProducts(ctx).map(p => [p.sku, p.name, p.category, p.brand, p.specs, p.synonyms, p.baseUnit, m(p.price), m(p.proPrice), m(Math.round((p.avgCost ?? 0) / 1000)), p.barcodes[0]?.code ?? '', formatQty(p.minStock), formatQty(p.maxStock), formatQty(p.qty)])];
+    const rows = [['Référence', 'Désignation', 'Catégorie', 'Marque', 'Caractéristiques', 'Synonymes', 'Unité', 'Prix', 'Prix pro', "Prix d'achat", 'TVA', 'Code-barres', 'Stock min', 'Stock max', 'Quantité totale'],
+      ...catalog.listProducts(ctx).map(p => [p.sku, p.name, p.category, p.brand, p.specs, p.synonyms, p.baseUnit, m(p.price), m(p.proPrice), m(Math.round((p.avgCost ?? 0) / 1000)), p.vatRate, p.barcodes[0]?.code ?? '', formatQty(p.minStock), formatQty(p.maxStock), formatQty(p.qty)])];
     return reply.header('Content-Type', 'text/csv; charset=utf-8').header('Content-Disposition', `attachment; filename="articles-${today()}.csv"`)
       .send('\ufeff' + rows.map(r => r.map(reports.csvCell).join(';')).join('\r\n'));
   });

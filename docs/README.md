@@ -75,9 +75,17 @@ To go back to a backup, use the name of a file in `C:\ProgramData\Rackwell\data\
 powershell -ExecutionPolicy Bypass -File installer.ps1 -Restaurer rackwell-2026-12-22.db
 ```
 
+### Forgotten administrator password
+
+On the main PC, from PowerShell opened as administrator in the extracted folder. Use `?` instead of the name to list the administrators. Rackwell can stay open. An administrator changes the password of anyone else in **Réglages**.
+
+```
+powershell -ExecutionPolicy Bypass -File installer.ps1 -MotDePasse patron
+```
+
 ### Without the package
 
-On Linux or macOS, or to run from the source: `npm ci`, `npm run build`, then `npm start`. `npm run restore` lists the backups and `npm run restore -- <file>` restores one, with Rackwell stopped.
+On Linux or macOS, or to run from the source: `npm ci`, `npm run build`, then `npm start`. `npm run restore` lists the backups and `npm run restore -- <file>` restores one, with Rackwell stopped. `npm run password -- <name>` gives an administrator a new password.
 
 | Variable | Default | Use |
 |---|---|---|
@@ -91,13 +99,14 @@ On Linux or macOS, or to run from the source: `npm ci`, `npm run build`, then `n
 
 ## What it does
 
-- **Articles:** several units per article (box, metre, kilo), several barcodes, retail and professional prices, price history, synonyms in any language, CSV import and export. One code means one article and one unit; labels are printed for a chosen unit, with its own code and price.
-- **Comptoir:** phone camera, scanner or typed search, typing mistakes tolerated, mixed payments, credit within a limit, invoices that keep the names and addresses of their day, quotes, baskets on hold that can be paid once, choice of the shelf when an article is in several places, returns to the original shelves.
-- **Achats:** orders with approval, partial deliveries, deliveries that differ from the order held for approval, average cost including transport, supplier balances, reorder list.
+- **Articles:** several units per article (box, metre, kilo), several barcodes, retail and professional prices, price history, synonyms in any language, CSV import and export. The import reads the VAT rate and lists what it does not use before you confirm. One code means one article and one unit; labels are printed for a chosen unit, with its own code and price.
+- **Comptoir:** prices changed on another device arrive by themselves, phone camera, scanner or typed search, typing mistakes tolerated, mixed payments, credit within a limit, invoices that keep the names and addresses of their day, quotes, baskets on hold that can be paid once, choice of the shelf when an article is in several places, returns to the original shelves.
+- **Achats:** orders with approval, partial deliveries, approval for a delivery without an order, with charges or different from its order, average cost including transport, supplier balances, reorder list.
 - **Documents:** photograph a supplier's invoice, delivery note or quote, or a quote of the shop. Rackwell reads it on the main PC, without internet, and proposes a draft beside the photo. See [Photographed documents](#photographed-documents).
 - **Stock:** every change is a movement that cannot be edited, transfers, reported losses with approval, counts that allow sales to continue.
 - **Plan:** racks in 2D and 3D, location codes such as `A01-02-N3`, "where is this article?".
 - **Caisse, clients, rapports:** till opening and closing, account statements, cheques and bills, margin, sleeping stock, requests not served.
+- **Corrections:** the administrator can correct or cancel a payment, an expense, a withdrawal, an opening balance or the debt of a delivery with **Corriger**, and set an average cost right. The first entry stays, the till follows, and **Journal** keeps the reason. A wrong payment method on a sale or a wrong opening amount of a till cannot be corrected yet.
 - **Réglages:** users, roles with 22 permissions, limits, activity log.
 
 ## Photographed documents
@@ -152,7 +161,8 @@ These are starting values, chosen so that the shop can work. The owner should co
 | Who takes money out for the owner? | The administrator | Role permissions |
 | Can an employee do returns? | Yes | Role permission "Faire des retours clients" |
 | Can a paper that does not add up be confirmed? | Yes, after a question. If an employee does it, it shows on the home page under "À vérifier" | Not a setting, see [decision 20](decisions.md) |
-| When does a delivery need approval? | More than ordered, or a price more than 5 % away | Réglages |
+| When does a delivery received by an employee need approval? | No order, any transport or other charge, more than ordered, a price more than 5 % away, a higher VAT rate, or a stamp above 1 DT | The 5 % is in Réglages. Role permission "Approuver les commandes fournisseurs" |
+| Who corrects a wrong payment, expense or cost? | The administrator, with a reason | Not a setting, see [decision 24](decisions.md) |
 | Who sees supplier prices on orders? | Those who prepare or approve orders. Someone who only receives does not | Role permission "Préparer les commandes fournisseurs" |
 | Can an article be sold when the recorded stock is empty? | Yes, and it shows on the home page. Look at "Stock négatif" and "À vérifier" every day | Not a setting, see [decision 4](decisions.md) |
 

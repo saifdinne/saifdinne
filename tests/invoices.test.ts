@@ -278,6 +278,20 @@ test('an employee explains a difference, and the manager decides', async t => {
   assert.deepEqual([s.qty(s.productId), s.debt()], [10000, 11305]);
 });
 
+test('the same paper called a delivery note needs the same approval, and so do its charges, its stamp and its VAT', async t => {
+  const s = desk(t);
+  const order = saveOrder(s.admin, { id: uid(), supplierId: s.supplierId, note: '', lines: [{ productId: s.productId, unitId: null, qty: 100000, unitCost: 1000 }] });
+  setOrderStatus(s.admin, order.id, 'approved');
+  const totals = { ht: 10000, vat: 1900, stamp: null, ttc: 11900 }, wait = [];
+  for (const [patch, line] of [[{ orderId: null }, {}], [{ charges: { amount: 5000, vat: 19 } }, {}], [{ totals: { ...totals, stamp: 900000 } }, {}], [{}, { vat: 100 }], [{ totals: { ...totals, stamp: 1000 } }, {}]] as const) {
+    const id = await s.newPaper(`BL-${wait.length}`, { kind: 'delivery' });
+    s.edit(id, { orderId: order.id, ...patch }, line);
+    wait.push(!!s.post(id, 'receive', s.employee).pendingId);
+  }
+  assert.deepEqual(wait, [true, true, true, true, false], 'the usual stamp of 1 DT does not wait');
+  assert.equal(s.debt(), 12900);
+});
+
 test('a reason never replaces a missing number, total or VAT', async t => {
   const s = desk(t);
   for (const [patch, line] of [[{ number: '' }, {}], [{ totals: { ht: 10000, vat: 1900, stamp: null, ttc: null } }, {}], [{}, { vat: null }], [{}, { price: null }]] as const) {

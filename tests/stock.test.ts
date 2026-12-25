@@ -129,7 +129,7 @@ test('import is all or nothing and can be repeated', () => {
   const good = 'Référence;Désignation;Unité;Prix;Prix d\'achat;Stock\nV1;Vis 4x40;pièce;0,150;0,080;500\nC1;Câble 2,5;m;1,900;1,2;100,5';
   assert.equal(importProducts(w.admin, good, true).saved, false);
   assert.equal(w.db.get('SELECT COUNT(*) AS n FROM products')!.n, 0);
-  assert.deepEqual(importProducts(w.admin, good, false), { created: 2, updated: 0, errors: [], saved: true });
+  assert.deepEqual(importProducts(w.admin, good, false), { created: 2, updated: 0, errors: [], warnings: ['TVA absente pour 2 nouvel(s) article(s) : 19 % appliqués.'], saved: true });
   const cable = w.db.get(`SELECT id FROM products WHERE sku = 'C1'`)!.id;
   assert.equal(w.qty(cable), 100_500);
   const bad = importProducts(w.admin, 'Référence;Désignation;Prix\nV2;Vis;1\nV3;;1\nV4;Clou;abc', false);
@@ -139,6 +139,30 @@ test('import is all or nothing and can be repeated', () => {
   const again = importProducts(w.admin, 'Référence;Désignation;Prix\nV1;Vis 4x40;0,200', false);
   assert.equal(again.updated, 1);
   assert.equal(w.db.get(`SELECT base_unit FROM products WHERE sku = 'V1'`)!.base_unit, 'pièce');
+});
+
+test('import reads the VAT, says what it ignores, and does not create an article twice', () => {
+  const w = world(), run = (csv: string) => importProducts(w.admin, csv, false);
+  const saved = (sku: string) => w.db.get('SELECT * FROM products WHERE sku = ?', sku)!;
+  const first = run('Référence;Désignation;Prix;TVA;Prix HT;Prix d\'achat\nA1;Vis;1;7;0,9;\nA2;Clou;1;19%;0,8;0,5\nA3;Joint;1;0;;\nA4;Colle;1;;;');
+  assert.deepEqual(first.warnings, ['Colonnes non reconnues, ignorées : Prix HT.', 'TVA absente pour 1 nouvel(s) article(s) : 19 % appliqués.']);
+  assert.deepEqual(['A1', 'A2', 'A3', 'A4'].map(s => saved(s).vat_rate), [7, 19, 0, 19]);
+  for (const vat of ['0,19', '7,5', '190', 'abc', '-7']) assert.match(run(`Référence;Désignation;TVA\nB1;Scie;${vat}`).errors[0]!.message, /TVA/);
+
+  // A cost that was unknown is filled in. One that comes from deliveries stays, and the file says so.
+  const again = run("Référence;Désignation;Prix d'achat\nA1;Vis;0,4\nA2;Clou;0,9");
+  assert.deepEqual([saved('A1').avg_cost, saved('A2').avg_cost, saved('A1').vat_rate], [400_000, 500_000, 7]);
+  assert.match(again.warnings.join(), /ignoré pour 1 article/);
+
+  const plain = 'Désignation;Marque;Stock\nMarteau;Acme;5\nMarteau;Autre;3';
+  assert.equal(run(plain).created, 2);
+  const repeat = run(plain);
+  assert.deepEqual([repeat.saved, repeat.errors.length], [false, 2]);
+  assert.match(repeat.errors[0]!.message, /existe déjà sous la référence/);
+  assert.equal(w.db.get('SELECT SUM(qty) AS q FROM stock')!.q, 8 * DT);
+  assert.equal(run('Désignation\nPince\npince').errors.length, 1);
+  assert.match(run('Référence;Désignation\nC1;Pince\nc1;Tenaille').errors[0]!.message, /deux fois/);
+  assert.throws(() => run('Référence;Code;Désignation\nC1;C1;Pince'), /même information/);
 });
 
 test('a device receives only the articles that changed', () => {

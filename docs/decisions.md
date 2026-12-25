@@ -160,3 +160,25 @@ Any other difference needs a written reason. A person who may approve purchases 
 ## 23. A lost photo never costs the data
 
 The daily copy and the restore always bring the database back, and list the papers whose photo is missing or damaged. The list is in Réglages, not in the alarms: a photo lost for good would keep the alarm ringing until nobody looks at it.
+
+## 24. A wrong amount is corrected beside the entry, by the administrator
+
+**Status:** 24 to 27 were made by Claude on 2026-12-24 after a full review, to be confirmed by saif.
+
+An amount typed wrong used to stay for ever. Editing it in place would make the past change without a trace, so the account keeps its first entry and gets a second one with the difference. The payment used in the reports takes the right amount. The till that counted the money gets the difference too, even when it is closed, because the drawer was right and only the expected amount was wrong.
+
+A sale is not corrected here: a return already does that and puts the goods back.
+
+## 25. An employee does not create supplier debt alone
+
+A delivery is checked against its approved order. Without an order there is nothing to check against, and a transport charge was never part of the order, so both wait for the administrator whatever their amount. The rule is in one place, for typed deliveries and photographed papers alike.
+
+*Revisit when:* the administrator approves the same small charges every day. A free amount per delivery would then be a setting.
+
+## 26. The counter asks for changes instead of being told
+
+Every open screen asks for the articles changed since its last look, every 20 seconds and when its window comes back. The answer is usually empty. If a price changed in between, the server refuses the sale once and the counter shows the new total. A sale made while the server was off keeps the price the customer paid.
+
+## 27. A forgotten password is reset on the main PC
+
+There is no e-mail and no security question. Whoever can open PowerShell as administrator on the main PC already holds the data, so a command there adds no new risk. The reset shows on the home page.

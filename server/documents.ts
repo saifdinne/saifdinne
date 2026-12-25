@@ -345,7 +345,6 @@ export class Documents {
     const opId = `${input.id}-reception`;
     const review = invoice ? [
       ...(checks.differences.length ? [...checks.differences, `Motif : ${reason}`] : []),
-      ...(!d.orderId ? ['Facture sans commande approuvée.'] : []),
       ...this.gaps(d, 'receive'),
       ...(d.lines.some(l => l.skip) ? ['Lignes ignorées sur la facture.'] : []),
       ...(amounts.total !== d.totals.ttc ? [`Reçu ${formatMoney(amounts.total)} sur ${formatMoney(d.totals.ttc!)} facturés.`] : []),
