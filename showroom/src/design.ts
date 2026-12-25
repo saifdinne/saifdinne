@@ -38,7 +38,7 @@ export const SECTIONS: { id: string; name: string; models: Model[] }[] = [
   { id: 'jardin', name: 'Jardin', models: [
     { id: 'jardin-simple', name: 'Petit jardin', start: [null, 'EX-07', 'EX-12'] } ] },
   { id: 'balcon', name: 'Balcon', models: [
-    { id: 'balcon', name: 'Sidi Bou', start: ['EX-05', 'EX-05', 'EX-12'] } ] },
+    { id: 'balcon-simple', name: 'Appartement', start: [null, 'EX-05', 'EX-14'] } ] },
 ]
 export const sectionOf = (room: string) => SECTIONS.find(s => s.models.some(m => m.id === room)) ?? SECTIONS[0]!
 export const modelOf = (room: string) => sectionOf(room).models.find(m => m.id === room) ?? SECTIONS[0]!.models[0]!

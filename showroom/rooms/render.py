@@ -2,9 +2,7 @@
 Needs Blender's Python module: pip install bpy pillow"""
 import sys
 from kit import os, reset, shoot
-import medina, modern
-
-ROOMS = [*modern.ROOMS, *medina.ROOMS]
+from modern import ROOMS
 
 if __name__ == '__main__':
     args = [a for a in sys.argv[1:] if not a.startswith('--')]; draft = '--draft' in sys.argv
